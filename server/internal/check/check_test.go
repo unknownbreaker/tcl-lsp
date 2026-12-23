@@ -13,7 +13,7 @@ import (
 // findings runs every Check over src.
 func findings(src string) []Finding {
 	var col Collector
-	tcl.VisitCommands(src, tcl.Visit{Command: col.Visit, Script: col.Script})
+	tcl.VisitCommands(src, col.Visitor())
 	return col.Findings()
 }
 

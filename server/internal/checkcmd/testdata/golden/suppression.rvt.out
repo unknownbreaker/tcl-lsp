@@ -1,0 +1,4 @@
+testdata/fixtures/suppression.rvt:5:4: warning self-assignment assigns b its own value
+testdata/fixtures/suppression.rvt:10:5: warning self-assignment assigns r its own value
+testdata/fixtures/suppression.rvt:14:1: warning self-assignment assigns c its own value
+exit 1

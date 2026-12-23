@@ -20,6 +20,13 @@ type Word struct {
 // Command is a single TCL command: an ordered list of words.
 type Command struct {
 	Words []Word
+	// Comments holds the comment lines directly above the command, in order,
+	// as KindComment tokens with the KindNewline tokens between them: each
+	// comment starts its line, and no blank line, separator or other command
+	// comes between them and the command's first word. Offsets are those of
+	// Words. It shares the scanner's token list, so a run costs no allocation;
+	// hold a Command only as long as its parse.
+	Comments []Token
 	// srcHead is the head's first word as written, set only when bareModeledHead
 	// spelled the head bare. A call reference names what the source names: `::catch`
 	// is the global builtin even in a namespace with its own `catch`, and an
@@ -27,9 +34,10 @@ type Command struct {
 	srcHead *Word
 }
 
-// Parse tokenizes src and groups the tokens into commands. Comments are
-// discarded; newline and semicolon separate commands; empty commands (from
-// blank lines or runs of separators) are omitted.
+// Parse tokenizes src and groups the tokens into commands. A comment is part
+// of no command, but the comment lines directly above a command are kept on it
+// (Command.Comments); newline and semicolon separate commands; empty commands
+// (from blank lines or runs of separators) are omitted.
 func Parse(src string) []Command {
 	return parseWith(src, nil)
 }
@@ -39,22 +47,51 @@ func parseWith(src string, ends *scriptEnds) []Command {
 	toks := scanWith(src, ends)
 	var cmds []Command
 	var cur []Word
+	// toks[from:to] holds the comment lines directly above the next command
+	// (from < 0 for none), and newlines counts the newlines since the last of
+	// them: exactly one puts that comment on the line before. lineStart says
+	// the last token ended a line, or there is none, so a comment starts its
+	// own line.
+	var comments []Token
+	from, to := -1, -1
+	newlines, lineStart := 0, true
 	flush := func() {
 		if len(cur) > 0 {
 			words, src := bareModeledHead(cur)
-			cmds = append(cmds, Command{Words: words, srcHead: src})
-			cur = nil
+			cmds = append(cmds, Command{Words: words, Comments: comments, srcHead: src})
+			cur, comments = nil, nil
 		}
 	}
-	for _, tk := range toks {
+	for i, tk := range toks {
 		switch tk.Kind {
 		case KindWord:
+			if len(cur) == 0 {
+				if from >= 0 && newlines == 1 {
+					comments = toks[from:to:to]
+				}
+				from = -1
+			}
 			cur = append(cur, wordFromToken(tk))
-		case KindNewline, KindSemicolon, KindEOF:
+		case KindNewline:
 			flush()
+			newlines++
+		case KindSemicolon, KindEOF:
+			flush()
+			from = -1
 		case KindComment:
-			// not part of any command
+			// Not part of any command. One that follows a command on its line
+			// starts no run, and one after a blank line starts a new one.
+			switch {
+			case !lineStart:
+				from = -1
+			case from < 0 || newlines != 1:
+				from, to = i, i+1
+			default:
+				to = i + 1
+			}
+			newlines = 0
 		}
+		lineStart = tk.Kind == KindNewline
 	}
 	return cmds
 }

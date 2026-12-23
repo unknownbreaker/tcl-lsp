@@ -32,9 +32,10 @@ cross-file, `.rvt`-aware, Itcl-aware — rather than a broad, shallow set.
 cannot mean anything sensible, such as `set x $x`. A Check ships only if it can
 never fire on correct code, and stays silent when in doubt. They appear as
 ordinary LSP diagnostics, and `tcl-lsp check <paths>` runs them in CI. Each
-Check can be turned off on its own, in the editor and in `tcl-lsp check`. See
-[docs/CHECKS.md](docs/CHECKS.md) for every Check, with flagged and silent
-examples, and for the toggles.
+Check can be turned off on its own, in the editor and in `tcl-lsp check`, and
+silenced for one command with a `# tcl-lsp: ignore <check-id>` comment above it.
+See [docs/CHECKS.md](docs/CHECKS.md) for every Check, with flagged and silent
+examples, and for the toggles and suppressions.
 
 **Out of scope by design** (see [Why a v2 reset](#why-a-v2-reset)):
 

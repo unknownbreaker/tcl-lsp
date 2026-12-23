@@ -80,8 +80,10 @@ func IndexUnit(path, content string) tcl.FileIndex {
 // parse. Findings are in source coordinates and are not yet filtered for
 // redefined builtins (check.Unshadowed needs the whole workspace). For .rvt, a
 // finding whose range does not lie within one template code block is dropped,
-// and a `<?= ?>` block's first command is not checked, since Rivet passes its
-// words to `puts -nonewline` (rvt.Document.EchoArgs).
+// a `<?= ?>` block's first command is not checked, since Rivet passes its
+// words to `puts -nonewline` (rvt.Document.EchoArgs), and a suppression comment
+// covers a command only in its own block, and is no comment when it opens a
+// `<?= ?>` block (check.Collector.CommentApplies).
 func IndexUnitChecked(path, content string) (tcl.FileIndex, []check.Finding) {
 	return indexUnit(path, content, &check.Collector{})
 }
@@ -90,7 +92,8 @@ func IndexUnitChecked(path, content string) (tcl.FileIndex, []check.Finding) {
 func indexUnit(path, content string, col *check.Collector) (tcl.FileIndex, []check.Finding) {
 	var v *tcl.Visit
 	if col != nil {
-		v = &tcl.Visit{Command: col.Visit, Script: col.Script}
+		vis := col.Visitor()
+		v = &vis
 	}
 	if !IsRVT(path) {
 		fi := tcl.FileAllVisit(content, v)
@@ -102,6 +105,9 @@ func indexUnit(path, content string, col *check.Collector) (tcl.FileIndex, []che
 	doc := rvt.Extract(content)
 	if v != nil {
 		v.Data = func(c tcl.Command, base int) bool { return doc.EchoArgs(base + c.Words[0].Start) }
+		col.CommentApplies = func(comment, command int) bool {
+			return !doc.EchoArgs(comment) && sameBlock(doc, comment, command)
+		}
 	}
 	fi := tcl.FileAllVisit(doc.Script, v)
 	fi.Defs = translateDefs(doc, fi.Defs)
@@ -110,6 +116,15 @@ func indexUnit(path, content string, col *check.Collector) (tcl.FileIndex, []che
 		return fi, nil
 	}
 	return fi, translateFindings(doc, col.Findings())
+}
+
+// sameBlock reports whether offsets a and b of doc.Script lie in one template
+// code block. Blocks are copied verbatim, and the joins between them hold fewer
+// bytes than the template text between them, so two offsets share a block
+// exactly when both map to the source and lie as far apart there.
+func sameBlock(doc rvt.Document, a, b int) bool {
+	sa, sb := doc.ToSource(a), doc.ToSource(b)
+	return sa >= 0 && sb >= 0 && sb-sa == b-a
 }
 
 // translateFindings maps findings from stitched-script offsets back to .rvt

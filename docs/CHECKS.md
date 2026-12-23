@@ -47,6 +47,49 @@ Unknown ids are ignored, so one config works across server versions.
   Check's findings are neither printed nor counted toward the exit status, so
   CI agrees with the editor.
 
+## Silencing one command
+
+A comment `# tcl-lsp: ignore <check-id>` on the line directly above a command
+silences that one Check on that command, in the editor and in `tcl-lsp check`:
+
+```tcl
+# tcl-lsp: ignore self-assignment
+set x $x
+```
+
+- **One Check per comment.** There is no ignore-everything form. To silence two
+  Checks, stack two suppressions directly above the command. The stack ends at
+  the first ordinary comment line, so put any explanation above it:
+
+  ```tcl
+  # Both branches are kept while the new path is tested.
+  # tcl-lsp: ignore duplicate-logic
+  # tcl-lsp: ignore constant-condition
+  if {1 == 1} {set mode a} else {set mode a}
+  ```
+
+- **One command.** It covers the command below it and the `[commands]`
+  substituted into that command's words, even where a substitution runs onto
+  later lines. It does not cover
+  the command after it, a later command on the same line (`set a 1; set b $b`),
+  or the commands inside a body, such as an `if` or `proc` body, whether the
+  command runs it or a `[command]` in its words does (`set ok [catch {…}]`):
+  put the comment above the command in the body. For `unreachable-code`, put it
+  above the first command that never runs; dead code on the exit's own line
+  (`return; puts x`) has no line above it, so move it to a line of its own.
+- **Directly above.** A blank line between the comment and the command breaks
+  it, and so does a comment that follows a command on its line
+  (`set a 1 ;# tcl-lsp: ignore …`). A comment that opens a body, right after
+  its `{`, is the body's own and covers the body's first command below it. In a
+  `.rvt` template the comment and the command must be in the same `<? ?>`
+  block, and a `#` that opens a `<?= ?>` block is no comment: Rivet passes it
+  to `puts`.
+- **Exact spelling.** The comment is `#`, `tcl-lsp:`, `ignore` and one Check
+  id, separated by spaces or tabs, with nothing after the id. Anything else,
+  such as an id with a typo, two ids on one line, or a reason after the id, is
+  an ordinary comment and silences nothing. An id no Check has is ignored, so
+  one source works across server versions.
+
 ## What a Check looks at
 
 - **Only code that certainly runs as Tcl:** the top level, the bodies of
