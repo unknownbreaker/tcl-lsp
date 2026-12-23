@@ -29,17 +29,23 @@ func (m *scriptEnds) scriptClose(s string, i int) (end int, ok bool) {
 	return m.scanScriptClose(s, i)
 }
 
-// What scanScriptClose is reading: a [script], a quoted word, or an array index.
+// readKind is what scanScriptClose is reading: a [script], a quoted word, or an
+// array index.
+type readKind int
+
 const (
-	readScript = iota
+	readScript readKind = iota
 	readQuote
 	readIndex
 )
 
-// closeFrame is one script, quoted word or index scanScriptClose is reading:
-// what it is, and for a script the offset its interior starts at, which keys its
-// end in the memo.
-type closeFrame struct{ kind, at int }
+// closeFrame is one script, quoted word or index scanScriptClose is reading. at
+// is a script's interior start, which keys its end in the memo; a quoted word or
+// index has no memo entry, and leaves it 0.
+type closeFrame struct {
+	kind readKind
+	at   int
+}
 
 // scanScriptClose is scriptClose without the lookup for the script at i. The
 // scripts, quoted words and `$name(` indexes nested in it wait on a stack, not

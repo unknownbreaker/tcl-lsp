@@ -119,9 +119,9 @@ func spanLookup(tab map[uintptr]spanEnd, s string, i int) (e spanEnd, end int, c
 	return e, 0, false, false // a shorter text stayed open; s may close it
 }
 
-// spanHit is spanLookup in *tab, for the span opening at s[i]. A nil tab, from
+// lookupSpan is spanLookup in *tab, for the span opening at s[i]. A nil tab, from
 // a nil m, holds nothing.
-func spanHit(tab *map[uintptr]spanEnd, s string, i int) (e spanEnd, end int, closed, hit bool) {
+func lookupSpan(tab *map[uintptr]spanEnd, s string, i int) (e spanEnd, end int, closed, hit bool) {
 	if tab == nil {
 		return e, 0, false, false
 	}
@@ -148,9 +148,9 @@ func spanStore(tab *map[uintptr]spanEnd, s string, i int, e spanEnd, end int, cl
 	(*tab)[addr(s, i)] = e
 }
 
-// spansOpen remembers every span opening at an offset in open as staying open
+// markOpen remembers every span opening at an offset in open as staying open
 // in s.
-func spansOpen(tab *map[uintptr]spanEnd, s string, open []int) {
+func markOpen(tab *map[uintptr]spanEnd, s string, open []int) {
 	for _, i := range open {
 		spanStore(tab, s, i, spanEnd{}, len(s), false)
 	}
@@ -181,7 +181,7 @@ func (m *scriptEnds) depthScan(s string, i int) (spanEnd, int, bool) {
 	if m != nil {
 		tab = &m.depths
 	}
-	if e, end, closed, hit := spanHit(tab, s, i); hit {
+	if e, end, closed, hit := lookupSpan(tab, s, i); hit {
 		return e, end, closed
 	}
 	var buf [spanStackBuf]depthFrame // ordinary nesting reads without allocating
@@ -192,13 +192,13 @@ func (m *scriptEnds) depthScan(s string, i int) (spanEnd, int, bool) {
 		case c == '\\' && j+1 < len(s):
 			j += 2
 		case c == '[':
-			e, end, closed, hit := spanHit(tab, s, j)
+			e, end, closed, hit := lookupSpan(tab, s, j)
 			switch {
 			case !hit:
 				open = append(open, depthFrame{at: j})
 				j++
 			case !closed:
-				return depthsOpen(tab, s, open)
+				return markDepthsOpen(tab, s, open)
 			default:
 				top.low = min(top.low, top.net+e.braceLow)
 				top.net += e.braceNet
@@ -226,12 +226,12 @@ func (m *scriptEnds) depthScan(s string, i int) (spanEnd, int, bool) {
 			j++
 		}
 	}
-	return depthsOpen(tab, s, open)
+	return markDepthsOpen(tab, s, open)
 }
 
-// depthsOpen remembers every span in open as staying open in s, and is
+// markDepthsOpen remembers every span in open as staying open in s, and is
 // depthScan's answer for that.
-func depthsOpen(tab *map[uintptr]spanEnd, s string, open []depthFrame) (spanEnd, int, bool) {
+func markDepthsOpen(tab *map[uintptr]spanEnd, s string, open []depthFrame) (spanEnd, int, bool) {
 	for _, f := range open {
 		spanStore(tab, s, f.at, spanEnd{}, len(s), false)
 	}
@@ -290,7 +290,7 @@ func (m *scriptEnds) braceSpan(s string, i int) (end int, closed bool) {
 	if m != nil {
 		tab = &m.braces
 	}
-	if _, end, closed, hit := spanHit(tab, s, i); hit {
+	if _, end, closed, hit := lookupSpan(tab, s, i); hit {
 		return end, closed
 	}
 	var openBuf [spanStackBuf]int
@@ -300,13 +300,13 @@ func (m *scriptEnds) braceSpan(s string, i int) (end int, closed bool) {
 		case c == '\\' && j+1 < len(s):
 			j += 2
 		case c == '{':
-			_, end, closed, hit := spanHit(tab, s, j)
+			_, end, closed, hit := lookupSpan(tab, s, j)
 			switch {
 			case !hit:
 				open = append(open, j)
 				j++
 			case !closed:
-				spansOpen(tab, s, open)
+				markOpen(tab, s, open)
 				return len(s), false
 			default:
 				j = end
@@ -322,6 +322,6 @@ func (m *scriptEnds) braceSpan(s string, i int) (end int, closed bool) {
 			j++
 		}
 	}
-	spansOpen(tab, s, open)
+	markOpen(tab, s, open)
 	return len(s), false
 }

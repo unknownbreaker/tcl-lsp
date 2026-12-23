@@ -263,6 +263,8 @@ machine. Every percentage above was taken under load.
   overflow`, at Go's 1 GB goroutine stack limit. The scanner recurses (`depthScan`
   → `spanMemo`), and the LSP server would die on such a file too. The Rust port, on a
   1 GiB thread stack, survives it. Balanced input of the same size passes.
+  Fixed by #154 (PR #189): the span readers now keep nested spans on an explicit
+  stack. Deep shapes that still overflow or cost quadratic time are spec #190.
 - **Backslash-newline in a bare word (pre-existing), #155.** In
   `set a b\<newline>  c`, the word `b` spans `b\<newline>`, while Tcl (8.6 and 9.0)
   treats the continuation as a word separator. Word counts are right. So

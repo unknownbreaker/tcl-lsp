@@ -24,34 +24,35 @@ func TestDeepUnterminatedNestingReturns(t *testing.T) {
 		"rvt":              func(src string) { IndexUnitChecked("x.rvt", "<? "+src) },
 	}
 	type input struct {
-		shape string
-		n     int
-		runs  []string
-		name  string // for a shape too long to name the subtest
+		name string
+		src  string
+		runs []string
 	}
 	var inputs []input
+	repeat := func(shape string, n int, runs ...string) {
+		inputs = append(inputs, input{fmt.Sprintf("%q×%d", shape, n), strings.Repeat(shape, n), runs})
+	}
 	// The shapes #154 reported, at the depth it reported.
 	for _, shape := range []string{"[", `"[`, "[x ", "[{"} {
-		inputs = append(inputs, input{shape, 1000000, []string{"Scan", "IndexUnit"}, ""})
+		repeat(shape, 1000000, "Scan", "IndexUnit")
 	}
 	// Every way one script, word or index nests another, through every entry.
 	for _, shape := range []string{"[", `"[`, "[x ", "[{", "{", "{[", "$a([", "[$a(", `["`, "[{*}"} {
-		inputs = append(inputs, input{shape, 200000, []string{"Scan", "IndexUnit", "IndexUnitChecked", "rvt"}, ""})
+		repeat(shape, 200000, "Scan", "IndexUnit", "IndexUnitChecked", "rvt")
 	}
 	// A `]` among them: each span still reads once, since the spans around one
 	// that stays open are remembered as open too.
 	inputs = append(inputs,
-		input{strings.Repeat("[", 50000) + "]", 1, []string{"IndexUnit"}, `"["×50000+"]"`},
-		input{strings.Repeat("[[]", 50000), 1, []string{"IndexUnit"}, `"[[]"×50000`})
+		input{`"["×50000+"]"`, strings.Repeat("[", 50000) + "]", []string{"IndexUnit"}},
+		input{`"[[]"×50000`, strings.Repeat("[[]", 50000), []string{"IndexUnit"}})
+	// The parallel subtests run once this group's function returns, and the
+	// group returns only when they finish, so the stack cap holds for all of
+	// them: SetMaxStack is process-wide.
 	t.Run("group", func(t *testing.T) {
 		for _, in := range inputs {
-			src := strings.Repeat(in.shape, in.n)
-			label := in.name
-			if label == "" {
-				label = fmt.Sprintf("%q×%d", in.shape, in.n)
-			}
+			src := in.src
 			for _, name := range in.runs {
-				t.Run(name+"/"+label, func(t *testing.T) {
+				t.Run(name+"/"+in.name, func(t *testing.T) {
 					t.Parallel()
 					start := time.Now()
 					runs[name](src)
