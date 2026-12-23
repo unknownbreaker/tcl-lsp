@@ -4,6 +4,8 @@ import (
 	"sort"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/unknownbreaker/tcl-lsp/internal/source"
 )
 
 // ByteOffset converts an LSP (line, character) position — where character counts
@@ -38,6 +40,9 @@ func LSPPosition(src string, offset int) (line, character int) {
 type lineIndex struct {
 	src        string
 	lineStarts []int // byte offset where each line begins, ascending; lineStarts[0] is 0
+	// uncertain says no position in src is certain (source.PositionsUncertain), so
+	// a caller reports nothing at one.
+	uncertain bool
 }
 
 // newLineIndex records where every line of src begins.
@@ -48,7 +53,7 @@ func newLineIndex(src string) *lineIndex {
 			lineStarts = append(lineStarts, i+1)
 		}
 	}
-	return &lineIndex{src: src, lineStarts: lineStarts}
+	return &lineIndex{src: src, lineStarts: lineStarts, uncertain: source.PositionsUncertain(src)}
 }
 
 // lineChar has the contract of LSPPosition. A negative offset returns (0, 0).

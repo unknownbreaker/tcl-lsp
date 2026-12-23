@@ -108,7 +108,11 @@ func (s *Server) prepareCallHierarchy(p CallHierarchyPrepareParams) []CallHierar
 	if !ok {
 		return nil
 	}
-	return []CallHierarchyItem{callItem(a.file, a.name, a.kind, a.nameStart, a.nameEnd, newLineIndex(s.sourceOf(a.file)))}
+	lines := newLineIndex(s.sourceOf(a.file))
+	if lines.uncertain {
+		return nil
+	}
+	return []CallHierarchyItem{callItem(a.file, a.name, a.kind, a.nameStart, a.nameEnd, lines)}
 }
 
 func (s *Server) incomingCalls(p CallHierarchyIncomingCallsParams) []CallHierarchyIncomingCall {
@@ -132,6 +136,9 @@ func (s *Server) incomingCalls(p CallHierarchyIncomingCallsParams) []CallHierarc
 	for _, l := range sites {
 		csrc := s.sourceOf(l.File)
 		lines := indexes.forFile(l.File, s.sourceOf)
+		if lines.uncertain {
+			continue
+		}
 		var from CallHierarchyItem
 		var key string
 		if d, found := enclosingDef(source.Defs(l.File, csrc), l.NameStart); found {
@@ -202,10 +209,14 @@ func (s *Server) outgoingCalls(p CallHierarchyOutgoingCallsParams) []CallHierarc
 			if !isCallable(l.Kind) {
 				continue
 			}
+			lines := indexes.forFile(l.File, s.sourceOf)
+			if lines.uncertain {
+				continue
+			}
 			key := l.File + "#" + strconv.Itoa(l.NameStart)
 			g := groups[key]
 			if g == nil {
-				g = &group{to: callItem(l.File, l.Name, l.Kind, l.NameStart, l.NameEnd, indexes.forFile(l.File, s.sourceOf))}
+				g = &group{to: callItem(l.File, l.Name, l.Kind, l.NameStart, l.NameEnd, lines)}
 				groups[key] = g
 				order = append(order, key)
 			}

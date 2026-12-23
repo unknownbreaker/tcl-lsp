@@ -140,7 +140,8 @@ func (s *scanner) scanComment() {
 // ("missing )"), so no later text is read as words or commands. A
 // backslash-newline ends the word, as Tcl reads it as a word separator (#155),
 // except inside an index or a `${name}`, where it is part of the index or name.
-// A `${name}` runs to its `}`, and `$`, `(`, `)` and `[` in it are literal; 8.6
+// A `${name}` runs to its `}`, or to whitespace other than a vertical tab or form
+// feed, where Tcl reads on (#197); `$`, `(`, `)` and `[` in it are literal. 8.6
 // and 9.0 differ on a `\` or `{` in it, so a backslash pair there never ends the
 // word. closed is false when an index is still open at the end.
 func (s *scanner) scanBare() (closed bool) {

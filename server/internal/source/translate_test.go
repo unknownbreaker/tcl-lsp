@@ -10,9 +10,9 @@ import (
 	"github.com/unknownbreaker/tcl-lsp/internal/tcl"
 )
 
-// translate reads line ends as source does under its default translation, and
+// sourceLineEnds reads line ends as source does under its default translation, and
 // keeps every byte offset (#184).
-func TestTranslate(t *testing.T) {
+func TestSourceLineEnds(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"", ""},
 		{"a\nb", "a\nb"},
@@ -28,24 +28,24 @@ func TestTranslate(t *testing.T) {
 		{"a\\\r", "a\\\n"},
 	}
 	for _, c := range cases {
-		got := translate(c.in)
+		got := sourceLineEnds(c.in)
 		if got != c.want {
-			t.Errorf("translate(%q) = %q, want %q", c.in, got, c.want)
+			t.Errorf("sourceLineEnds(%q) = %q, want %q", c.in, got, c.want)
 		}
 		if len(got) != len(c.in) {
-			t.Errorf("translate(%q) changed the length", c.in)
+			t.Errorf("sourceLineEnds(%q) changed the length", c.in)
 		}
 	}
 }
 
 // Content with no carriage return is returned as is, with no copy.
-func TestTranslateNoCRKeepsString(t *testing.T) {
+func TestSourceLineEndsNoCRKeepsString(t *testing.T) {
 	src := strings.Repeat("proc p {} { set x 1 }\n", 100)
-	if got := translate(src); unsafe.StringData(got) != unsafe.StringData(src) {
-		t.Fatal("translate copied content holding no carriage return")
+	if got := sourceLineEnds(src); unsafe.StringData(got) != unsafe.StringData(src) {
+		t.Fatal("sourceLineEnds copied content holding no carriage return")
 	}
-	if n := testing.AllocsPerRun(10, func() { translate(src) }); n != 0 {
-		t.Fatalf("translate allocated %v times", n)
+	if n := testing.AllocsPerRun(10, func() { sourceLineEnds(src) }); n != 0 {
+		t.Fatalf("sourceLineEnds allocated %v times", n)
 	}
 }
 
@@ -159,49 +159,29 @@ func TestEveryEntryTranslates(t *testing.T) {
 	}
 }
 
-// A file whose only line ends are lone CRs is one line in a Neovim buffer with
-// fileformat=unix (the default) and many in one with fileformat=mac, and both
-// send the server the same text. No position in it is certain, so nothing that
-// carries one is reported (#184). The names it may define still count, so a Check
-// elsewhere knows a builtin it redefines.
-func TestCROnlyFileReportsNoPosition(t *testing.T) {
-	body := "proc set {args} {}\rnamespace eval ::n {\r  namespace export f\r}\r" +
-		"itcl::class C {\r  inherit B\r  method m {} {}\r}\r" +
-		"proc g {x} {\r  set x $x\r  set o [::C #auto]\r  $o m\r}\r"
+// A file whose only line ends are lone CRs has no certain line numbers, so it has
+// no findings, but the index keeps its definitions: without them a call would
+// resolve to another file's command (#184).
+func TestCROnlyFileIndexedWithoutFindings(t *testing.T) {
+	body := "proc set {args} {}\rproc g {x} {\r  set x $x\r}\r"
 	for _, c := range []struct{ path, src string }{
 		{"x.tcl", body},
 		{"p.rvt", "<? " + body + " ?>"},
 	} {
-		if d := Defs(c.path, c.src); len(d) != 0 {
-			t.Errorf("%s Defs = %+v", c.path, d)
-		}
-		if r := Refs(c.path, c.src); len(r) != 0 {
-			t.Errorf("%s Refs = %+v", c.path, r)
-		}
-		if f := Folds(c.path, c.src); len(f) != 0 {
-			t.Errorf("%s Folds = %+v", c.path, f)
-		}
-		if d, ok := Reaching(c.path, c.src, strings.Index(c.src, "$x")+1); ok {
-			t.Errorf("%s Reaching = %+v", c.path, d)
-		}
-		recv := strings.Index(c.src, "$o m") + 1
-		if k := ClassOf(c.path, c.src, recv); len(k) != 0 {
-			t.Errorf("%s ClassOf = %v", c.path, k)
-		}
-		if _, m, ok := ObjMethodAt(c.path, c.src, recv+len("o ")); ok {
-			t.Errorf("%s ObjMethodAt = %s", c.path, m)
-		}
-		checked, fs := IndexUnitChecked(c.path, c.src)
+		fi, fs := IndexUnitChecked(c.path, c.src)
 		if len(fs) != 0 {
-			t.Errorf("%s findings = %+v", c.path, fs)
+			t.Errorf("%s findings = %+v, want none", c.path, fs)
 		}
-		for _, fi := range []tcl.FileIndex{checked, IndexUnit(c.path, c.src)} {
-			if len(fi.Defs) != 0 || len(fi.Refs) != 0 {
-				t.Errorf("%s index: %d defs, %d refs", c.path, len(fi.Defs), len(fi.Refs))
-			}
-			if !slices.Contains(fi.Created, "set") || len(fi.Classes) == 0 || len(fi.Namespaces) == 0 {
-				t.Errorf("%s index lost its names: %+v", c.path, fi)
-			}
+		if names := defNames(fi.Defs); len(names) != 2 || !slices.Contains(fi.Created, "set") {
+			t.Errorf("%s index: procs %v, created %v", c.path, names, fi.Created)
+		}
+		if _, fs := IndexUnitChecked(c.path, c.src+"\n"); len(fs) != 1 {
+			t.Errorf("%s with an LF: findings = %+v, want one", c.path, fs)
+		}
+	}
+	for src, want := range map[string]bool{"": false, "a": false, "a\n": false, "a\r\nb": false, "a\rb\n": false, "a\rb": true, "\r": true} {
+		if got := PositionsUncertain(src); got != want {
+			t.Errorf("PositionsUncertain(%q) = %v, want %v", src, got, want)
 		}
 	}
 }

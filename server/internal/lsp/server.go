@@ -79,6 +79,10 @@ func (s *Server) dispatch(m *Message) (stop bool) {
 	if m.Method == "" {
 		return false
 	}
+	if len(m.ID) > 0 && s.asksUncertainPositions(m) {
+		s.reply(m.ID, nil)
+		return false
+	}
 	switch m.Method {
 	case "initialize":
 		var p InitializeParams
@@ -206,6 +210,23 @@ func (s *Server) dispatch(m *Message) (stop bool) {
 		// are added in the next task.
 		if len(m.ID) > 0 {
 			s.reply(m.ID, nil)
+		}
+	}
+	return false
+}
+
+// asksUncertainPositions reports whether request m is about a document, or a call
+// hierarchy item in one, where no position is certain (source.PositionsUncertain).
+// Every such request takes positions or returns them, so it is answered null.
+func (s *Server) asksUncertainPositions(m *Message) bool {
+	var p struct {
+		TextDocument TextDocumentIdentifier `json:"textDocument"`
+		Item         TextDocumentIdentifier `json:"item"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	for _, uri := range []string{p.TextDocument.URI, p.Item.URI} {
+		if uri != "" && source.PositionsUncertain(s.sourceOf(uriToPath(uri))) {
+			return true
 		}
 	}
 	return false
@@ -481,12 +502,16 @@ func mergeLocations(decls, refs []index.Location) []index.Location {
 	return out
 }
 
-// toLocations converts resolver locations (byte ranges) to LSP locations.
+// toLocations converts resolver locations (byte ranges) to LSP locations, less
+// those in a file where no position is certain.
 func (s *Server) toLocations(locs []index.Location) []Location {
 	var out []Location
 	indexes := lineIndexes{}
 	for _, l := range locs {
 		lines := indexes.forFile(l.File, s.sourceOf)
+		if lines.uncertain {
+			continue
+		}
 		out = append(out, Location{
 			URI: pathToURI(l.File),
 			Range: Range{
