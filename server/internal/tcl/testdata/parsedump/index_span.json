@@ -1,0 +1,11 @@
+[
+[{"kind":"bare","text":"puts","start":70,"end":74},{"kind":"bare","text":"$y(a b)","start":75,"end":82},{"kind":"bare","text":"c","start":83,"end":84}],
+[{"kind":"bare","text":"set","start":85,"end":88},{"kind":"bare","text":"z","start":89,"end":90},{"kind":"bare","text":"$q(c\u000a)","start":91,"end":97}],
+[{"kind":"bare","text":"puts","start":98,"end":102},{"kind":"bare","text":"$y(a;foo b)","start":103,"end":114},{"kind":"bare","text":"x$y(c d)z","start":115,"end":124}],
+[{"kind":"bare","text":"puts","start":125,"end":129},{"kind":"bare","text":"$y(a $y(b c) d)","start":130,"end":145},{"kind":"bare","text":"$(e f)","start":146,"end":152},{"kind":"bare","text":"$::g(h i)","start":153,"end":162}],
+[{"kind":"bare","text":"puts","start":163,"end":167},{"kind":"bare","text":"$y(a(b c)","start":168,"end":177},{"kind":"bare","text":"d","start":178,"end":179},{"kind":"bare","text":"${y}(e","start":180,"end":186},{"kind":"bare","text":"f)","start":187,"end":189},{"kind":"bare","text":"a(b","start":190,"end":193},{"kind":"bare","text":"c)","start":194,"end":196}],
+[{"kind":"bare","text":"puts","start":197,"end":201},{"kind":"bare","text":"[w $y(a ]b) c]","start":202,"end":216},{"kind":"bare","text":"d","start":217,"end":218}],
+[{"kind":"bare","text":"puts","start":219,"end":223},{"kind":"bare","text":"$y(a #b)","start":224,"end":232},{"kind":"bare","text":"$y(a]b)","start":233,"end":240}],
+[{"kind":"bare","text":"puts","start":241,"end":245},{"kind":"bare","text":"$y(a\\) b)","start":246,"end":255},{"kind":"bare","text":"$x(a\\\u000ab)","start":256,"end":264},{"kind":"bare","text":"c","start":265,"end":266}],
+[{"kind":"bare","text":"puts","start":267,"end":271},{"kind":"bare","text":"last","start":272,"end":276},{"kind":"bare","text":"$y(never closes\u000aproc foo {} {}\u000a","start":277,"end":308}]
+]

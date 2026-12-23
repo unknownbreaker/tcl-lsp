@@ -123,9 +123,9 @@ set x $x
   one open buffer updates the diagnostics of every other open buffer at once, as
   does one saved to disk. Names built at run time (`proc $name`) are not seen;
   see `docs/BACKLOG.md`.
-- **Half-typed code:** a command whose last word never closes (a brace, quote or
-  bracket left open) is rejected by Tcl, so neither it nor anything in it gives a
-  finding.
+- **Half-typed code:** a command whose last word never closes (a brace, quote,
+  bracket or `$name(` index left open) is rejected by Tcl, so neither it nor
+  anything in it gives a finding.
 
 ## The Checks
 
@@ -262,7 +262,9 @@ could change its value between the two reads; that is the one way a flagged
 comparison can vary. To compare across such a trace on purpose, write
 `[set x] eq [set x]`, which says so and is not flagged. A command-form operand counts only when it has no
 backslash and closes every `(` it opens: Tcl reads an array index across
-spaces, newlines and `;` to its `)`, and a backslash-newline splits a word. A
+spaces, newlines and `;` to its `)`, and a backslash-newline splits a word. Nor
+does one with a quote, a brace or a `(` that opens no index inside an index, or
+a brace inside a `${name}`: 9.0 rejects those, where 8.6 reads them as literal. A
 redefined `string`, `equal` or `compare` silences the command form (see
 Redefined builtins). The message names the operand when it is short and
 printable ASCII, and says "a value" otherwise. The evidence, each comparison

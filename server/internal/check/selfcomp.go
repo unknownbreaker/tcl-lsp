@@ -150,26 +150,39 @@ func mayCompare(text string) bool {
 	return false
 }
 
-// endsWhereTclEnds reports whether a command-form operand ends where Tcl ends it. Tcl
-// reads `$name(` on to the `)` that closes the index, across spaces, newlines,
-// semicolons and quotes, so a word with a `(` left open runs into the next one
-// (`string equal $y(a $y(a<newline>) b) c` compares two other strings); and a
-// backslash-newline splits a word. A word with a backslash, or a `(` its own
-// text does not close, is not read. Counting every `(`, not only an index's,
-// asks for at least the closes Tcl needs.
+// endsWhereTclEnds reports whether a command-form operand is one whose end the
+// scanner and Tcl surely agree on, and that 8.6 and 9.0 both accept. The scanner
+// reads an index to its `)` (#174) and ends a word at a backslash-newline
+// (#155), so this is a guard: an operand with a backslash, or with a `(` its own
+// text does not close, is not read, so the Check stays silent if a word boundary
+// is ever misread there. Counting every `(`, not only an index's, asks for at
+// least the closes Tcl needs. Nor is one with a quote, brace or a `(` that opens
+// no index inside an index, or a brace inside a `${name}`: 9.0 rejects those
+// ("invalid character in array index"), where 8.6 reads them as literal.
 func endsWhereTclEnds(text string) bool {
 	if strings.IndexByte(text, '\\') >= 0 {
 		return false
 	}
 	depth := 0
 	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
+		switch c := text[i]; {
+		case c == '$' && i+1 < len(text) && text[i+1] == '{':
+			k := strings.IndexByte(text[i+2:], '}')
+			if k < 0 || strings.IndexByte(text[i+2:i+2+k], '{') >= 0 {
+				return false
 			}
+			i += 2 + k
+		case depth > 0 && (c == '"' || c == '{' || c == '}' || c == '('):
+			return false
+		case c == '$':
+			if j := tcl.ArrayIndexAt(text, i); j > 0 {
+				depth++
+				i = j
+			}
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
 		}
 	}
 	return depth == 0

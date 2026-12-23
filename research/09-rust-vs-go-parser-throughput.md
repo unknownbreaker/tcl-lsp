@@ -272,4 +272,5 @@ machine. Every percentage above was taken under load.
   indexed a proc named `foo\<newline>`: workspace symbols showed a name Tcl never
   defines, and a call to `foo` didn't resolve. Fixed by #155: a backslash-newline
   ends a bare word, except inside a `$name(` index, where it stays part of the
-  index (reading the index on to its `)` is #174). The Rust port mirrors it.
+  index. #174 then read the index on to its `)` across spaces, newlines and `;`.
+  The Rust port mirrors both.

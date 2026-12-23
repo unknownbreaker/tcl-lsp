@@ -138,9 +138,11 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // A backslash-newline ends the word (Tcl reads it as a separator), except
-    // inside a `$name(` index or a `${name}` (#155). A `)` closes the innermost
-    // open index; a `${name}` runs to its `}`, with `$`, `(`, `)` and `[` literal.
+    // A `$name(` index runs to its `)` across whitespace, newlines and `;`
+    // (#174), and to the end of the input when it never closes. A
+    // backslash-newline ends the word (Tcl reads it as a separator), except
+    // inside an index or a `${name}` (#155). A `)` closes the innermost open
+    // index; a `${name}` runs to its `}`, with `$`, `(`, `)` and `[` literal.
     fn scan_bare(&mut self) {
         let s = self.src;
         let mut open_indexes = 0usize;
@@ -154,7 +156,12 @@ impl<'a> Scanner<'a> {
                     }
                     self.pos += 2;
                 }
-                b' ' | b'\t' | b'\r' | b'\n' | b';' => return,
+                b' ' | b'\t' | b'\r' | b'\n' | b';' => {
+                    if open_indexes == 0 {
+                        return;
+                    }
+                    self.pos += 1;
+                }
                 _ if in_braced_name => {
                     in_braced_name = c != b'}';
                     self.pos += 1;

@@ -153,15 +153,19 @@ func TestUnreachableCodeRange(t *testing.T) {
 	}
 }
 
-// A script's unterminated last command is rejected by Tcl, so it is left out
-// of the range; with nothing else after the exit, the script is silent. A
-// proc still being typed is silent until its body closes.
+// A script's unterminated last command (a brace, quote, bracket or `$name(`
+// index left open) is rejected by Tcl, so it is left out of the range; with
+// nothing else after the exit, the script is silent. A proc still being typed
+// is silent until its body closes.
 func TestUnreachableCodeHalfTyped(t *testing.T) {
 	for src, want := range map[string]string{
-		"return\nputs a {":             "",
-		"return\nputs a\nputs \"b":     "puts a",
-		"return\nputs a\nset x [f":     "puts a",
-		"proc p {} {\n    return\n  x": "",
+		"return\nputs a {":         "",
+		"return\nputs a\nputs \"b": "puts a",
+		"return\nputs a\nset x [f": "puts a",
+		// An index that never closes: Tcl reports "missing )" (#174).
+		"return\nputs a\nputs $y(a b":   "puts a",
+		"return\nputs a\nputs x$y(a b)": "puts a\nputs x$y(a b)",
+		"proc p {} {\n    return\n  x":  "",
 	} {
 		fs := only(findings(src), unreachableCodeID)
 		var got string
