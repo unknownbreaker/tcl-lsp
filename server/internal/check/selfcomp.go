@@ -151,28 +151,52 @@ func mayCompare(text string) bool {
 }
 
 // endsWhereTclEnds reports whether a command-form operand is one whose end the
-// scanner and Tcl surely agree on. The scanner now reads an index to its `)`
-// (#174) and ends a word at a backslash-newline (#155), so this is a guard, not a
-// workaround: an operand with a backslash, or with a `(` its own text does not
-// close, is not read, so the Check stays silent if a word boundary is ever
-// misread there. Counting every `(`, not only an index's, asks for at least the
-// closes Tcl needs.
+// scanner and Tcl surely agree on, and that 8.6 and 9.0 both accept. The scanner
+// reads an index to its `)` (#174) and ends a word at a backslash-newline
+// (#155), so this is a guard: an operand with a backslash, or with a `(` its own
+// text does not close, is not read, so the Check stays silent if a word boundary
+// is ever misread there. Counting every `(`, not only an index's, asks for at
+// least the closes Tcl needs. Nor is one with a quote, brace or a `(` that opens
+// no index inside an index, or a brace inside a `${name}`: 9.0 rejects those
+// ("invalid character in array index"), where 8.6 reads them as literal.
 func endsWhereTclEnds(text string) bool {
 	if strings.IndexByte(text, '\\') >= 0 {
 		return false
 	}
 	depth := 0
 	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
+		switch c := text[i]; {
+		case c == '$' && i+1 < len(text) && text[i+1] == '{':
+			k := strings.IndexByte(text[i+2:], '}')
+			if k < 0 || strings.IndexByte(text[i+2:i+2+k], '{') >= 0 {
+				return false
 			}
+			i += 2 + k
+		case depth > 0 && (c == '"' || c == '{' || c == '}' || c == '(' && !opensIndex(text, i)):
+			return false
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
 		}
 	}
 	return depth == 0
+}
+
+// opensIndex reports whether the `(` at i follows a `$name`, possibly empty, so
+// it opens an array index.
+func opensIndex(text string, i int) bool {
+	j := i
+	for j > 0 && isVarNameByte(text[j-1]) {
+		j--
+	}
+	return j > 0 && text[j-1] == '$'
+}
+
+// isVarNameByte reports whether b can be part of a `$name`: a letter, digit,
+// underscore or namespace colon.
+func isVarNameByte(b byte) bool {
+	return b == '_' || b == ':' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // maxOperandName is the longest operand a message names.

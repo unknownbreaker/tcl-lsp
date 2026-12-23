@@ -101,6 +101,8 @@ func TestSelfComparisonStillFlagged(t *testing.T) {
 		"if {$x(a b) eq $x(a b)} {}\n":         1,
 		"string equal $x(a) $x(a)\n":           1,
 		"string equal $y(a$z(b)) $y(a$z(b))\n": 1,
+		"string equal ${a} ${a}\n":             1,
+		"string equal $y(a b) $y(a b)\n":       1,
 		"if {$y < $x < $x} {}\n":               0, // ($y < $x) < $x
 		"if {0 == $x eq $x} {}\n":              0,
 		"if {$y ne $x ne $x} {}\n":             0,

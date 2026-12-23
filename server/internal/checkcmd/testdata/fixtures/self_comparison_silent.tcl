@@ -45,14 +45,24 @@ string {equal} $x $x
 string equal "$x""$x"
 if {$x eq $x}{}
 # An array index that does not close in its word runs on past it, across
-# spaces, newlines and semicolons, and a backslash-newline splits a word.
-string equal $x( $x(
+# spaces, newlines and semicolons, and a backslash-newline splits a word. One
+# that never closes runs to the end of the script (check's
+# TestSelfComparisonOpenIndex).
 string equal "$x(" "$x("
 string equal $y(a $y(a
 ) b) c
 puts [string equal $y(a $y(a;)) c]
-string equal $y(a$z(b) $y(a$z(b)
 string equal $x\
 y $x\
 y
 string equal $x\  $x\ 
+# Rejected by Tcl 9.0 ("invalid character in array index"): a quote, brace or
+# paren in an index, which 8.6 reads as literal.
+string equal $y(a "b) $y(a "b)
+string equal $y(a"b) $y(a"b)
+string equal $y(a{b) $y(a{b)
+string equal $y(a}b) $y(a}b)
+string equal $y(a(b) $y(a(b)
+# A backslash or brace in a ${name}: 8.6 and 9.0 read it differently.
+string equal ${a\}b} ${a\}b}
+string equal ${a{b} ${a{b}
