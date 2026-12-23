@@ -150,13 +150,13 @@ func mayCompare(text string) bool {
 	return false
 }
 
-// endsWhereTclEnds reports whether a command-form operand ends where Tcl ends it. Tcl
-// reads `$name(` on to the `)` that closes the index, across spaces, newlines,
-// semicolons and quotes, so a word with a `(` left open runs into the next one
-// (`string equal $y(a $y(a<newline>) b) c` compares two other strings); and a
-// backslash-newline splits a word. A word with a backslash, or a `(` its own
-// text does not close, is not read. Counting every `(`, not only an index's,
-// asks for at least the closes Tcl needs.
+// endsWhereTclEnds reports whether a command-form operand is one whose end the
+// scanner and Tcl surely agree on. The scanner now reads an index to its `)`
+// (#174) and ends a word at a backslash-newline (#155), so this is a guard, not a
+// workaround: an operand with a backslash, or with a `(` its own text does not
+// close, is not read, so the Check stays silent if a word boundary is ever
+// misread there. Counting every `(`, not only an index's, asks for at least the
+// closes Tcl needs.
 func endsWhereTclEnds(text string) bool {
 	if strings.IndexByte(text, '\\') >= 0 {
 		return false

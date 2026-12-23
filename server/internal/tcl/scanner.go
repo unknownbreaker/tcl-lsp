@@ -127,23 +127,30 @@ func (s *scanner) scanComment() {
 }
 
 // scanBare advances past a bareword, stopping at unescaped word terminators. A
+// `$name(` index runs to the `)` that closes it, across whitespace, newlines and
+// `;`, as Tcl_ParseVarName reads it (#174); `)` closes the innermost open index.
+// An index that never closes runs to the end of the input: Tcl rejects it
+// ("missing )"), so no later text is read as words or commands. A
 // backslash-newline ends the word, as Tcl reads it as a word separator (#155),
-// except inside a `$name(` index or a `${name}`, where it is part of the index
-// or name. A `)` closes the innermost open index. A `${name}` runs to its `}`,
-// and `$`, `(`, `)` and `[` in it are literal; 8.6 and 9.0 differ on a `\` or
-// `{` in it, so a backslash pair there never ends the word.
-func (s *scanner) scanBare() {
+// except inside an index or a `${name}`, where it is part of the index or name.
+// A `${name}` runs to its `}`, and `$`, `(`, `)` and `[` in it are literal; 8.6
+// and 9.0 differ on a `\` or `{` in it, so a backslash pair there never ends the
+// word. closed is false when an index is still open at the end.
+func (s *scanner) scanBare() (closed bool) {
 	openIndexes, inBracedName := 0, false
 	for s.pos < len(s.src) {
 		c := s.src[s.pos]
 		switch {
 		case c == '\\' && s.pos+1 < len(s.src):
 			if s.src[s.pos+1] == '\n' && openIndexes == 0 && !inBracedName {
-				return
+				return true
 			}
 			s.pos += 2
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';':
-			return // '\r' terminates a bareword (CRLF parses like LF)
+			if openIndexes == 0 {
+				return true // '\r' terminates a bareword (CRLF parses like LF)
+			}
+			s.pos++
 		case inBracedName:
 			inBracedName = c != '}'
 			s.pos++
@@ -166,6 +173,15 @@ func (s *scanner) scanBare() {
 			s.pos++
 		}
 	}
+	return openIndexes == 0
+}
+
+// bareIndexesClose reports whether bare word text t closes every `$name(` index
+// it opens. One left open runs the word to the end of its script, and Tcl
+// rejects the command ("missing )").
+func bareIndexesClose(t string) bool {
+	s := scanner{src: t}
+	return s.scanBare()
 }
 
 // scanBracket advances over a [command substitution] span, backslash-aware. It

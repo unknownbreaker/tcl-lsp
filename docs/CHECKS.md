@@ -123,8 +123,8 @@ set x $x
   one open buffer updates the diagnostics of every other open buffer at once, as
   does one saved to disk. Names built at run time (`proc $name`) are not seen;
   see `docs/BACKLOG.md`.
-- **Half-typed code:** a command whose last word never closes (a brace, quote or
-  bracket left open) is rejected by Tcl, so neither it nor anything in it gives a
+- **Half-typed code:** a command whose last word never closes (a brace, quote,
+  bracket or `$name(` index left open) is rejected by Tcl, so neither it nor anything in it gives a
   finding.
 
 ## The Checks
