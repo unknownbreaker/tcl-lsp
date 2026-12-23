@@ -270,8 +270,8 @@ func TestScanBracedBackslashEscapedBrace(t *testing.T) {
 
 // Tcl splits words at a vertical tab and a form feed as at a space, around bare,
 // braced and quoted words alike, and skips them before a comment's `#` (tclsh
-// 8.6 and 9.0, #184). An escaped one, one in an index and a U+00A0 stay in the
-// word.
+// 8.6 and 9.0, #184). An escaped one, one in an index or a `${name}`, and a
+// U+00A0 stay in the word.
 func TestScanSplitsAtVerticalTabAndFormFeed(t *testing.T) {
 	w := func(ts ...string) []kt {
 		out := make([]kt, 0, len(ts)+1)
@@ -292,6 +292,7 @@ func TestScanSplitsAtVerticalTabAndFormFeed(t *testing.T) {
 		{"list a\v\f\vb", w("list", "a", "b")},
 		{"list a\\\vb", w("list", "a\\\vb")},
 		{"puts $x(a\vb)", w("puts", "$x(a\vb)")},
+		{"global ${a\vfoo\fb} c", w("global", "${a\vfoo\fb}", "c")},
 		{"list a\xc2\xa0b", w("list", "a\xc2\xa0b")},
 		{"\v# c\nputs ok", []kt{{KindComment, "# c"}, {KindNewline, "\n"}, {KindWord, "puts"}, {KindWord, "ok"}, {KindEOF, ""}}},
 	}

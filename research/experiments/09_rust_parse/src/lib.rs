@@ -156,6 +156,8 @@ impl<'a> Scanner<'a> {
                     }
                     self.pos += 2;
                 }
+                // Part of the name; other whitespace still ends the word (#197).
+                b'\x0b' | b'\x0c' if in_braced_name => self.pos += 1,
                 b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r' | b'\n' | b';' => {
                     if open_indexes == 0 {
                         return;

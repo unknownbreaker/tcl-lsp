@@ -26,5 +26,8 @@ or methods. Builtins fall back to the editor's syntax highlighting.
 Package `tcl` reads a string as `eval` does: a CR is a word space. Every analysis
 reaches it through `internal/source`, whose entry points first translate a file's
 line ends as `source` does (`translate`: a lone CR ends a command, a backslash
-before a CRLF continues the line), keeping every offset. A new entry point there
-translates too (`TestEveryEntryTranslates`).
+before a CRLF continues the line), keeping every offset. A file whose only line
+ends are lone CRs has no certain line numbers (Neovim sends the same text for one
+line and for many), so anything with an offset is silent there: an entry point
+that takes or returns offsets uses `placed`, one that returns names uses
+`translate` (`TestEveryEntryTranslates`, `TestCROnlyFileReportsNoPosition`).

@@ -17,12 +17,12 @@ func TestTranslate(t *testing.T) {
 		{"", ""},
 		{"a\nb", "a\nb"},
 		{"a\rb", "a\nb"},
-		{"a\r\nb", "a \nb"},
-		{"a\r\r\nb", "a\n \nb"},
+		{"a\r\nb", "a\r\nb"},
+		{"a\r\r\nb", "a\n\r\nb"},
 		{"a\r", "a\n"},
-		{"\r\n", " \n"},
+		{"\r\n", "\r\n"},
 		{"a\\\r\n  b", "a\\\n   b"},
-		{"a\\\\\r\nb", "a\\\\ \nb"},
+		{"a\\\\\r\nb", "a\\\\\r\nb"},
 		{"a\\\\\\\r\nb", "a\\\\\\\n b"},
 		{"a\\\rb", "a\\\nb"},
 		{"a\\\r", "a\\\n"},
@@ -87,7 +87,7 @@ func TestFilesReadAsSourceReadsThem(t *testing.T) {
 // A .rvt is translated before its code blocks are read, and its offsets still
 // map to the template.
 func TestRVTReadAsSourceReadsIt(t *testing.T) {
-	src := "<? proc a {} {}\rproc b {} {} ?>"
+	src := "<? proc a {} {}\rproc b {} {} ?>\n"
 	defs := Defs("p.rvt", src)
 	if got := defNames(defs); !slices.Equal(got, []string{"::request::a", "::request::b"}) {
 		t.Fatalf("Defs = %v", got)
@@ -102,7 +102,7 @@ func TestRVTReadAsSourceReadsIt(t *testing.T) {
 // The Checks read the translated text: after a lone CR, `return` ends its own
 // command, so the next one never runs (tclsh 8.6 and 9.0 print only "done").
 func TestChecksReadAsSourceReadsIt(t *testing.T) {
-	src := "proc p {} {\r    return\r    puts a\r}\r"
+	src := "proc p {} {\r    return\r    puts a\r}\n"
 	_, fs := IndexUnitChecked("x.tcl", src)
 	if len(fs) != 1 || src[fs[0].Start:fs[0].End] != "puts a" {
 		t.Fatalf("findings = %+v, want one on puts a", fs)
@@ -126,12 +126,12 @@ func TestRVTEchoArgsSkipControlSpace(t *testing.T) {
 // Every entry point answers for lone-CR line ends exactly as for LF ones, for
 // .tcl and .rvt alike: each translates its content before reading it.
 func TestEveryEntryTranslates(t *testing.T) {
-	body := "namespace eval ::n {\r  proc f {x} {\r    set y $x\r    return $y\r  }\r}\r" +
+	body := "# c\rnamespace eval ::n {\r  namespace export f\r  proc f {x} {\r    set y $x\r    return $y\r  }\r}\r" +
 		"itcl::class C {\r  inherit B\r  method m {} {}\r}\r" +
-		"proc g {} {\r  set o [C #auto]\r  $o m\r}\r"
+		"proc g {} {\r  set o [::C #auto]\r  $o m\r}\n"
 	for _, c := range []struct{ path, src string }{
 		{"x.tcl", body},
-		{"p.rvt", "<p><? " + body + " ?></p>"},
+		{"p.rvt", "<p><? " + body + " ?></p>\n"},
 	} {
 		cr, lf := c.src, strings.ReplaceAll(c.src, "\r", "\n")
 		use := strings.Index(cr, "return $y") + len("return $")
@@ -141,6 +141,9 @@ func TestEveryEntryTranslates(t *testing.T) {
 			t.Helper()
 			if a, b := f(cr), f(lf); !reflect.DeepEqual(a, b) {
 				t.Errorf("%s %s: lone CR gave %#v, LF gave %#v", c.path, name, a, b)
+			}
+			if raw := f(strings.ReplaceAll(cr, "\r", " ")); reflect.DeepEqual(raw, f(lf)) {
+				t.Errorf("%s %s: the same with no line ends, so the case tests nothing", c.path, name)
 			}
 		}
 		same("Defs", func(s string) any { return Defs(c.path, s) })
@@ -153,5 +156,74 @@ func TestEveryEntryTranslates(t *testing.T) {
 		same("Reaching", func(s string) any { d, ok := Reaching(c.path, s, use); return []any{d, ok} })
 		same("ClassOf", func(s string) any { return ClassOf(c.path, s, recv) })
 		same("ObjMethodAt", func(s string) any { r, m, ok := ObjMethodAt(c.path, s, meth); return []any{r, m, ok} })
+	}
+}
+
+// A file whose only line ends are lone CRs is one line in a Neovim buffer with
+// fileformat=unix (the default) and many in one with fileformat=mac, and both
+// send the server the same text. No position in it is certain, so nothing that
+// carries one is reported (#184). The names it may define still count, so a Check
+// elsewhere knows a builtin it redefines.
+func TestCROnlyFileReportsNoPosition(t *testing.T) {
+	body := "proc set {args} {}\rnamespace eval ::n {\r  namespace export f\r}\r" +
+		"itcl::class C {\r  inherit B\r  method m {} {}\r}\r" +
+		"proc g {x} {\r  set x $x\r  set o [::C #auto]\r  $o m\r}\r"
+	for _, c := range []struct{ path, src string }{
+		{"x.tcl", body},
+		{"p.rvt", "<? " + body + " ?>"},
+	} {
+		if d := Defs(c.path, c.src); len(d) != 0 {
+			t.Errorf("%s Defs = %+v", c.path, d)
+		}
+		if r := Refs(c.path, c.src); len(r) != 0 {
+			t.Errorf("%s Refs = %+v", c.path, r)
+		}
+		if f := Folds(c.path, c.src); len(f) != 0 {
+			t.Errorf("%s Folds = %+v", c.path, f)
+		}
+		if d, ok := Reaching(c.path, c.src, strings.Index(c.src, "$x")+1); ok {
+			t.Errorf("%s Reaching = %+v", c.path, d)
+		}
+		recv := strings.Index(c.src, "$o m") + 1
+		if k := ClassOf(c.path, c.src, recv); len(k) != 0 {
+			t.Errorf("%s ClassOf = %v", c.path, k)
+		}
+		if _, m, ok := ObjMethodAt(c.path, c.src, recv+len("o ")); ok {
+			t.Errorf("%s ObjMethodAt = %s", c.path, m)
+		}
+		checked, fs := IndexUnitChecked(c.path, c.src)
+		if len(fs) != 0 {
+			t.Errorf("%s findings = %+v", c.path, fs)
+		}
+		for _, fi := range []tcl.FileIndex{checked, IndexUnit(c.path, c.src)} {
+			if len(fi.Defs) != 0 || len(fi.Refs) != 0 {
+				t.Errorf("%s index: %d defs, %d refs", c.path, len(fi.Defs), len(fi.Refs))
+			}
+			if !slices.Contains(fi.Created, "set") || len(fi.Classes) == 0 || len(fi.Namespaces) == 0 {
+				t.Errorf("%s index lost its names: %+v", c.path, fi)
+			}
+		}
+	}
+}
+
+// Strings that differ under source are never called repeats: a CRLF is one LF,
+// not a space and an LF (tclsh 8.6 and 9.0).
+func TestCRLFInAStringIsNotSpaceLF(t *testing.T) {
+	for name, src := range map[string]string{
+		"operands":  "if {$x eq \"a\r\nb\" || $x eq \"a \nb\"} { puts hi }\n",
+		"condition": "if {$x eq \"a\r\nb\"} { puts 1 } elseif {$x eq \"a \nb\"} { puts 2 }\n",
+		"braced":    "if {$x eq {a\r\nb} || $x eq {a \nb}} { puts hi }\n",
+		"bodies":    "if {$x} { puts \"a\r\nb\" } else { puts \"a \nb\" }\n",
+		"index":     "if {$x(a\r\nb) == $x(a \nb)} { puts hi }\n",
+		"name":      "set {a\r\nb} ${a \nb}\n",
+		"lone CR":   "if {$x eq \"a\r\nb\" || $x eq \"a \rb\"} { puts hi }\n",
+	} {
+		if _, fs := IndexUnitChecked("x.tcl", src); len(fs) != 0 {
+			t.Errorf("%s: %q: findings = %+v, want none", name, src, fs)
+		}
+	}
+	src := "if {$x eq \"a\r\nb\" || $x eq \"a\r\nb\"} { puts hi }\r\n"
+	if _, fs := IndexUnitChecked("x.tcl", src); len(fs) != 1 {
+		t.Fatalf("control: findings = %+v, want one", fs)
 	}
 }

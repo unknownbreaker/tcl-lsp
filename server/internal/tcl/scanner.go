@@ -153,6 +153,8 @@ func (s *scanner) scanBare() (closed bool) {
 				return true
 			}
 			s.pos += 2
+		case inBracedName && (c == '\v' || c == '\f'):
+			s.pos++ // part of the name; other whitespace still ends the word (#197)
 		case isWordSpace(c) || c == '\n' || c == ';':
 			if openIndexes == 0 {
 				return true
