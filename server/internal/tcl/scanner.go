@@ -127,40 +127,41 @@ func (s *scanner) scanComment() {
 }
 
 // scanBare advances past a bareword, stopping at unescaped word terminators. A
-// backslash-newline ends the word, as in Tcl, which reads it as a word
-// separator (#155), except inside a `$name(` index or a `${name}`, where it is
-// part of the index or name. indexes counts the open indexes; a `)` closes the
-// innermost. In a `${name}`, up to its `}`, the word reads as it did before
-// #155: 8.6 and 9.0 differ on a `\` or `{` there, and `$` and `)` mean nothing.
+// backslash-newline ends the word, as Tcl reads it as a word separator (#155),
+// except inside a `$name(` index or a `${name}`, where it is part of the index
+// or name. A `)` closes the innermost open index. A `${name}` runs to its `}`,
+// and `$`, `(`, `)` and `[` in it are literal; 8.6 and 9.0 differ on a `\` or
+// `{` in it, so a backslash pair there never ends the word.
 func (s *scanner) scanBare() {
-	indexes, inName := 0, false
+	openIndexes, inBracedName := 0, false
 	for s.pos < len(s.src) {
 		c := s.src[s.pos]
 		switch {
 		case c == '\\' && s.pos+1 < len(s.src):
-			if s.src[s.pos+1] == '\n' && indexes == 0 && !inName {
+			if s.src[s.pos+1] == '\n' && openIndexes == 0 && !inBracedName {
 				return
 			}
 			s.pos += 2
-		case c == '}' && inName:
-			inName = false
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';':
+			return // '\r' terminates a bareword (CRLF parses like LF)
+		case inBracedName:
+			inBracedName = c != '}'
 			s.pos++
-		case c == '$' && !inName && s.pos+1 < len(s.src) && s.src[s.pos+1] == '{':
-			inName = true
+		case c == '$' && s.pos+1 < len(s.src) && s.src[s.pos+1] == '{':
+			inBracedName = true
 			s.pos += 2
-		case c == '$' && !inName:
-			s.pos = nameEnd(s.src, s.pos+1)
-			if s.pos < len(s.src) && s.src[s.pos] == '(' {
-				indexes++
+		case c == '$':
+			if j := arrayIndexAt(s.src, s.pos+1); j > 0 {
+				openIndexes++
+				s.pos = j + 1
+			} else {
 				s.pos++
 			}
-		case c == ')' && indexes > 0 && !inName:
-			indexes--
+		case c == ')' && openIndexes > 0:
+			openIndexes--
 			s.pos++
 		case c == '[':
 			s.scanBracket()
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';':
-			return // '\r' terminates a bareword (CRLF parses like LF)
 		default:
 			s.pos++
 		}

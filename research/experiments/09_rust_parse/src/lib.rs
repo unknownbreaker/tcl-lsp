@@ -139,41 +139,44 @@ impl<'a> Scanner<'a> {
     }
 
     // A backslash-newline ends the word (Tcl reads it as a separator), except
-    // inside a `$name(` index or a `${name}` (#155); `indexes` counts the open
-    // indexes, and `in_name` holds until the name's `}`.
+    // inside a `$name(` index or a `${name}` (#155). A `)` closes the innermost
+    // open index; a `${name}` runs to its `}`, with `$`, `(`, `)` and `[` literal.
     fn scan_bare(&mut self) {
         let s = self.src;
-        let mut indexes = 0usize;
-        let mut in_name = false;
+        let mut open_indexes = 0usize;
+        let mut in_braced_name = false;
         while self.pos < s.len() {
-            match s[self.pos] {
+            let c = s[self.pos];
+            match c {
                 b'\\' if self.pos + 1 < s.len() => {
-                    if s[self.pos + 1] == b'\n' && indexes == 0 && !in_name {
+                    if s[self.pos + 1] == b'\n' && open_indexes == 0 && !in_braced_name {
                         return;
                     }
                     self.pos += 2;
                 }
-                b'}' if in_name => {
-                    in_name = false;
+                b' ' | b'\t' | b'\r' | b'\n' | b';' => return,
+                _ if in_braced_name => {
+                    in_braced_name = c != b'}';
                     self.pos += 1;
                 }
-                b'$' if !in_name && self.pos + 1 < s.len() && s[self.pos + 1] == b'{' => {
-                    in_name = true;
+                b'$' if self.pos + 1 < s.len() && s[self.pos + 1] == b'{' => {
+                    in_braced_name = true;
                     self.pos += 2;
                 }
-                b'$' if !in_name => {
-                    self.pos = name_end(s, self.pos + 1);
-                    if self.pos < s.len() && s[self.pos] == b'(' {
-                        indexes += 1;
+                b'$' => {
+                    let j = array_index_at(s, self.pos + 1);
+                    if j > 0 {
+                        open_indexes += 1;
+                        self.pos = j + 1;
+                    } else {
                         self.pos += 1;
                     }
                 }
-                b')' if indexes > 0 && !in_name => {
-                    indexes -= 1;
+                b')' if open_indexes > 0 => {
+                    open_indexes -= 1;
                     self.pos += 1;
                 }
                 b'[' => self.scan_bracket(),
-                b' ' | b'\t' | b'\r' | b'\n' | b';' => return,
                 _ => self.pos += 1,
             }
         }

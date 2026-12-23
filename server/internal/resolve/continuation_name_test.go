@@ -10,8 +10,9 @@ import (
 )
 
 // `proc foo\<newline> {} {…}` defines `foo` (tclsh 8.6 and 9.0: `info procs
-// foo*` is `foo` and `[foo]` runs), so the definition is `foo` (in .rvt, `::request::foo`), named by
-// `foo` alone, and a call to `foo` reaches it, in .tcl and .rvt alike (#155).
+// foo*` is `foo` and `[foo]` runs), so the definition is `::foo` (in .rvt,
+// `::request::foo`), named by `foo` alone, and a call to `foo` reaches it, in
+// .tcl and .rvt alike (#155).
 func TestProcNameEndsAtContinuation(t *testing.T) {
 	for _, c := range []struct{ file, src, want string }{
 		{"x.tcl", "proc foo\\\n {} {}\nfoo\n", "::foo"},

@@ -7,5 +7,6 @@
 [{"kind":"bare","text":"list","start":60,"end":64},{"kind":"bare","text":"a","start":65,"end":66},{"kind":"bare","text":"b","start":68,"end":69}],
 [{"kind":"bare","text":"puts","start":70,"end":74},{"kind":"bare","text":"$x(a\\\u000ab)","start":75,"end":83},{"kind":"bare","text":"$y(a)","start":84,"end":89},{"kind":"bare","text":"c","start":91,"end":92}],
 [{"kind":"bare","text":"puts","start":93,"end":97},{"kind":"bare","text":"${a\\\u000ab}","start":98,"end":105},{"kind":"bare","text":"$x(${q)r}\\\u000as)","start":106,"end":119},{"kind":"bare","text":"${n$m(}","start":120,"end":127},{"kind":"bare","text":"t","start":129,"end":130}],
-[{"kind":"bare","text":"set","start":131,"end":134},{"kind":"bare","text":"last","start":135,"end":139},{"kind":"bare","text":"\\","start":140,"end":141}]
+[{"kind":"bare","text":"puts","start":131,"end":135},{"kind":"bare","text":"${a[b]}","start":136,"end":143},{"kind":"bare","text":"c","start":145,"end":146},{"kind":"bare","text":"${d[}","start":147,"end":152},{"kind":"bare","text":"e","start":154,"end":155}],
+[{"kind":"bare","text":"set","start":156,"end":159},{"kind":"bare","text":"last","start":160,"end":164},{"kind":"bare","text":"\\","start":165,"end":166}]
 ]

@@ -13,4 +13,7 @@ puts ${a\
 b} $x(${q)r}\
 s) ${n$m(}\
 t
+puts ${a[b]}\
+c ${d[}\
+e
 set last \

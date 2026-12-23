@@ -35,6 +35,9 @@ func TestScanContinuationShapes(t *testing.T) {
 		{"plain paren in index (8.6)", "w $x(a(b)c\\\nd)", []string{"w", "$x(a(b)c", "d)"}},
 		{"non-ascii name is no variable", "w $\u00e9(a\\\nb)", []string{"w", "$\u00e9(a", "b)"}},
 		{"paren outside any index", "puts a)\\\nb", []string{"puts", "a)", "b"}},
+		// A `[` in a `${name}` is part of the name, not a command.
+		{"braced var holding open bracket", "w ${a[}\\\nb", []string{"w", "${a[}", "b"}},
+		{"braced var holding brackets", "w ${a[b]}\\\nc", []string{"w", "${a[b]}", "c"}},
 		{"double continuation", "w a\\\n\\\nb", []string{"w", "a", "b"}},
 	}
 	for _, c := range cases {
