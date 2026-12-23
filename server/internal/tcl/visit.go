@@ -350,9 +350,9 @@ func anyBracket(w []Word) bool {
 // wordComplete reports whether w ends where Tcl ends it rather than where the
 // text ran out: a braced word at its matching close brace, a quoted word at its
 // closing quote, a bare word's every `$name(` index at its `)`, and every
-// [script] in a bare or quoted word at its `]`. The
-// scanner reads an unterminated word to the end of its script, so only a
-// script's last word can fail this.
+// [script] in a bare or quoted word at its `]`. The scanner reads an
+// unterminated word to the end of its script, so only a script's last word can
+// fail this.
 func wordComplete(w Word) bool {
 	t := w.Text
 	if strings.HasPrefix(t, "{*}") && len(t) > 3 {

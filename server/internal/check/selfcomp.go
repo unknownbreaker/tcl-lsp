@@ -172,8 +172,13 @@ func endsWhereTclEnds(text string) bool {
 				return false
 			}
 			i += 2 + k
-		case depth > 0 && (c == '"' || c == '{' || c == '}' || c == '(' && !opensIndex(text, i)):
+		case depth > 0 && (c == '"' || c == '{' || c == '}' || c == '('):
 			return false
+		case c == '$':
+			if j := tcl.ArrayIndexAt(text, i); j > 0 {
+				depth++
+				i = j
+			}
 		case c == '(':
 			depth++
 		case c == ')' && depth > 0:
@@ -181,22 +186,6 @@ func endsWhereTclEnds(text string) bool {
 		}
 	}
 	return depth == 0
-}
-
-// opensIndex reports whether the `(` at i follows a `$name`, possibly empty, so
-// it opens an array index.
-func opensIndex(text string, i int) bool {
-	j := i
-	for j > 0 && isVarNameByte(text[j-1]) {
-		j--
-	}
-	return j > 0 && text[j-1] == '$'
-}
-
-// isVarNameByte reports whether b can be part of a `$name`: a letter, digit,
-// underscore or namespace colon.
-func isVarNameByte(b byte) bool {
-	return b == '_' || b == ':' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // maxOperandName is the longest operand a message names.

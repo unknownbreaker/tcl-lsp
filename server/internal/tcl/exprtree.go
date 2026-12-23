@@ -414,6 +414,13 @@ func (m *scriptEnds) jumpBraced(script string, i, braces *int) bool {
 	return true
 }
 
+// ArrayIndexAt returns the offset of the `(` that opens an array index after the
+// `$` at dollar (`$a(`, `$::a::b(`, `$(`), and 0 when none does (`$a:(` is the
+// variable `a` and the text `:(`).
+func ArrayIndexAt(s string, dollar int) int {
+	return arrayIndexAt(s, dollar+1)
+}
+
 // arrayIndexAt returns the offset of the `(` that opens an array index when a
 // variable name (nameEnd; possibly empty, as `$(k)` reads the array named "")
 // starts at i and is followed by one, and 0 otherwise.

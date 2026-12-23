@@ -178,7 +178,8 @@ func (s *scanner) scanBare() (closed bool) {
 
 // bareIndexesClose reports whether bare word text t closes every `$name(` index
 // it opens. One left open runs the word to the end of its script, and Tcl
-// rejects the command ("missing )").
+// rejects the command ("missing )"). It rescans t with no span memo, which costs
+// one pass over t: only a script's last word is asked (wordComplete).
 func bareIndexesClose(t string) bool {
 	s := scanner{src: t}
 	return s.scanBare()

@@ -94,18 +94,19 @@ func TestSelfComparisonMessageNamesOnlyShortOperands(t *testing.T) {
 func TestSelfComparisonStillFlagged(t *testing.T) {
 	dir := t.TempDir()
 	for src, n := range map[string]int{
-		"if {$x eq $x in $y} {}\n":             1, // ($x eq $x) in $y
-		"if {$x < $x <= $y} {}\n":              1,
-		"if {$y?$x eq $x:0} {}\n":              1,
-		"if {$x eq$x} {}\n":                    1,
-		"if {$x(a b) eq $x(a b)} {}\n":         1,
-		"string equal $x(a) $x(a)\n":           1,
-		"string equal $y(a$z(b)) $y(a$z(b))\n": 1,
-		"string equal ${a} ${a}\n":             1,
-		"string equal $y(a b) $y(a b)\n":       1,
-		"if {$y < $x < $x} {}\n":               0, // ($y < $x) < $x
-		"if {0 == $x eq $x} {}\n":              0,
-		"if {$y ne $x ne $x} {}\n":             0,
+		"if {$x eq $x in $y} {}\n":                   1, // ($x eq $x) in $y
+		"if {$x < $x <= $y} {}\n":                    1,
+		"if {$y?$x eq $x:0} {}\n":                    1,
+		"if {$x eq$x} {}\n":                          1,
+		"if {$x(a b) eq $x(a b)} {}\n":               1,
+		"string equal $x(a) $x(a)\n":                 1,
+		"string equal $y(a$z(b)) $y(a$z(b))\n":       1,
+		"string equal ${a} ${a}\n":                   1,
+		"string equal $y(a b) $y(a b)\n":             1,
+		"string equal $y(x$a::b(c)) $y(x$a::b(c))\n": 1,
+		"if {$y < $x < $x} {}\n":                     0, // ($y < $x) < $x
+		"if {0 == $x eq $x} {}\n":                    0,
+		"if {$y ne $x ne $x} {}\n":                   0,
 	} {
 		path := filepath.Join(dir, "f.tcl")
 		write(t, path, src)

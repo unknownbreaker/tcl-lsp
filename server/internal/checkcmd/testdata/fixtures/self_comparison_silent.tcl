@@ -66,3 +66,5 @@ string equal $y(a(b) $y(a(b)
 # A backslash or brace in a ${name}: 8.6 and 9.0 read it differently.
 string equal ${a\}b} ${a\}b}
 string equal ${a{b} ${a{b}
+string equal $y(x$a:(b)) $y(x$a:(b))
+string equal $y(a$b:(c)d) $y(a$b:(c)d)
