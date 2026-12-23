@@ -267,7 +267,9 @@ machine. Every percentage above was taken under load.
   stack. Deep shapes that still overflow or cost quadratic time are spec #190.
 - **Backslash-newline in a bare word (pre-existing), #155.** In
   `set a b\<newline>  c`, the word `b` spans `b\<newline>`, while Tcl (8.6 and 9.0)
-  treats the continuation as a word separator. Word counts are right. So
-  `proc foo\<newline> {} {…}` defines `foo` in Tcl, but the server indexes a proc
-  named `foo\<newline>`: workspace symbols show a name Tcl never defines, and a call
-  to `foo` doesn't resolve.
+  treats the continuation as a word separator, and `a\<newline>b` was one word,
+  not two. So `proc foo\<newline> {} {…}` defines `foo` in Tcl, but the server
+  indexed a proc named `foo\<newline>`: workspace symbols showed a name Tcl never
+  defines, and a call to `foo` didn't resolve. Fixed by #155: a backslash-newline
+  ends a bare word, except inside a `$name(` index, where it stays part of the
+  index (reading the index on to its `)` is #174). The Rust port mirrors it.

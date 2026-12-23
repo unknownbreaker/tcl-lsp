@@ -1,8 +1,12 @@
 [
-[{"kind":"bare","text":"set","start":0,"end":3},{"kind":"bare","text":"a","start":4,"end":5},{"kind":"bare","text":"b\\\u000a","start":6,"end":9},{"kind":"bare","text":"c","start":11,"end":12}],
+[{"kind":"bare","text":"set","start":0,"end":3},{"kind":"bare","text":"a","start":4,"end":5},{"kind":"bare","text":"b","start":6,"end":7},{"kind":"bare","text":"c","start":11,"end":12}],
 [{"kind":"bare","text":"puts","start":14,"end":18},{"kind":"bare","text":"x\\\u000d","start":19,"end":22}],
 [{"kind":"bare","text":"set","start":23,"end":26},{"kind":"bare","text":"t","start":27,"end":28},{"kind":"braced","text":"{\\}}","start":29,"end":33}],
 [{"kind":"bare","text":"set","start":34,"end":37},{"kind":"bare","text":"q","start":38,"end":39},{"kind":"quoted","text":"\"\\\"in\\\"\"","start":40,"end":48}],
 [{"kind":"bare","text":"set","start":49,"end":52},{"kind":"bare","text":"e","start":53,"end":54},{"kind":"bare","text":"a\\ b","start":55,"end":59}],
-[{"kind":"bare","text":"set","start":60,"end":63},{"kind":"bare","text":"last","start":64,"end":68},{"kind":"bare","text":"\\","start":69,"end":70}]
+[{"kind":"bare","text":"list","start":60,"end":64},{"kind":"bare","text":"a","start":65,"end":66},{"kind":"bare","text":"b","start":68,"end":69}],
+[{"kind":"bare","text":"puts","start":70,"end":74},{"kind":"bare","text":"$x(a\\\u000ab)","start":75,"end":83},{"kind":"bare","text":"$y(a)","start":84,"end":89},{"kind":"bare","text":"c","start":91,"end":92}],
+[{"kind":"bare","text":"puts","start":93,"end":97},{"kind":"bare","text":"${a\\\u000ab}","start":98,"end":105},{"kind":"bare","text":"$x(${q)r}\\\u000as)","start":106,"end":119},{"kind":"bare","text":"${n$m(}","start":120,"end":127},{"kind":"bare","text":"t","start":129,"end":130}],
+[{"kind":"bare","text":"puts","start":131,"end":135},{"kind":"bare","text":"${a[b]}","start":136,"end":143},{"kind":"bare","text":"c","start":145,"end":146},{"kind":"bare","text":"${d[}","start":147,"end":152},{"kind":"bare","text":"e","start":154,"end":155}],
+[{"kind":"bare","text":"set","start":156,"end":159},{"kind":"bare","text":"last","start":160,"end":164},{"kind":"bare","text":"\\","start":165,"end":166}]
 ]

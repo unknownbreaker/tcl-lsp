@@ -138,13 +138,45 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    // A backslash-newline ends the word (Tcl reads it as a separator), except
+    // inside a `$name(` index or a `${name}` (#155). A `)` closes the innermost
+    // open index; a `${name}` runs to its `}`, with `$`, `(`, `)` and `[` literal.
     fn scan_bare(&mut self) {
         let s = self.src;
+        let mut open_indexes = 0usize;
+        let mut in_braced_name = false;
         while self.pos < s.len() {
-            match s[self.pos] {
-                b'\\' if self.pos + 1 < s.len() => self.pos += 2,
-                b'[' => self.scan_bracket(),
+            let c = s[self.pos];
+            match c {
+                b'\\' if self.pos + 1 < s.len() => {
+                    if s[self.pos + 1] == b'\n' && open_indexes == 0 && !in_braced_name {
+                        return;
+                    }
+                    self.pos += 2;
+                }
                 b' ' | b'\t' | b'\r' | b'\n' | b';' => return,
+                _ if in_braced_name => {
+                    in_braced_name = c != b'}';
+                    self.pos += 1;
+                }
+                b'$' if self.pos + 1 < s.len() && s[self.pos + 1] == b'{' => {
+                    in_braced_name = true;
+                    self.pos += 2;
+                }
+                b'$' => {
+                    let j = array_index_at(s, self.pos + 1);
+                    if j > 0 {
+                        open_indexes += 1;
+                        self.pos = j + 1;
+                    } else {
+                        self.pos += 1;
+                    }
+                }
+                b')' if open_indexes > 0 => {
+                    open_indexes -= 1;
+                    self.pos += 1;
+                }
+                b'[' => self.scan_bracket(),
                 _ => self.pos += 1,
             }
         }
