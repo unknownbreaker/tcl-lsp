@@ -26,17 +26,85 @@ func (m *scriptEnds) scriptClose(s string, i int) (end int, ok bool) {
 	if end, found, hit := m.lookup(s, i); hit {
 		return end, found
 	}
-	end, ok = m.scanScriptClose(s, i)
-	m.store(s, i, end, ok)
-	return end, ok
+	return m.scanScriptClose(s, i)
 }
 
-// scanScriptClose is scriptClose without the lookup: it reads the interior from
-// i, finding the ends of the scripts nested in it through m.
+// readKind is what scanScriptClose is reading: a [script], a quoted word, or an
+// array index.
+type readKind int
+
+const (
+	readScript readKind = iota
+	readQuote
+	readIndex
+)
+
+// closeFrame is one script, quoted word or index scanScriptClose is reading. at
+// is a script's interior start, which keys its end in the memo; a quoted word or
+// index has no memo entry, and leaves it 0.
+type closeFrame struct {
+	kind readKind
+	at   int
+}
+
+// scanScriptClose is scriptClose without the lookup for the script at i. The
+// scripts, quoted words and `$name(` indexes nested in it wait on a stack, not
+// in nested calls, so a million unclosed `[` cost no more Go stack than one
+// (#154). Each script's end is remembered as it is found; when one has none, no
+// script around it does either.
 func (m *scriptEnds) scanScriptClose(s string, i int) (end int, ok bool) {
+	var buf [spanStackBuf]closeFrame
+	stack := append(buf[:0], closeFrame{readScript, i})
+	fail := func() (int, bool) {
+		for _, f := range stack {
+			if f.kind == readScript {
+				m.store(s, f.at, 0, false)
+			}
+		}
+		return 0, false
+	}
+	// Whether the innermost script is at a word start and at a command start. A
+	// script reads on with both false after anything nested in it closes.
 	atWord, atCmd := true, true
 	for i < len(s) {
 		c := s[i]
+		switch kind := stack[len(stack)-1].kind; {
+		case c == '[':
+			// Every kind opens a script here.
+			if end, found, hit := m.lookup(s, i+1); hit {
+				if !found {
+					return fail()
+				}
+				i, atWord, atCmd = end+1, false, false
+				continue
+			}
+			stack = append(stack, closeFrame{readScript, i + 1})
+			i, atWord, atCmd = i+1, true, true
+			continue
+		case c == '$':
+			// Every kind reads a variable here; an index opens a frame.
+			next, index, ok := varHead(s, i)
+			if !ok {
+				return fail()
+			}
+			if index {
+				stack = append(stack, closeFrame{readIndex, 0})
+			}
+			i, atWord, atCmd = next, false, false
+			continue
+		case kind == readQuote, kind == readIndex:
+			switch {
+			case c == '\\':
+				i += 2
+				continue
+			case kind == readQuote && c == '"', kind == readIndex && c == ')':
+				stack = stack[:len(stack)-1]
+				i, atWord, atCmd = i+1, false, false
+				continue
+			}
+			i++
+			continue
+		}
 		wasWord, wasCmd := atWord, atCmd
 		atWord, atCmd = false, false
 		switch {
@@ -55,13 +123,13 @@ func (m *scriptEnds) scanScriptClose(s string, i int) (end int, ok bool) {
 			atWord, atCmd = true, true
 			continue
 		case c == ']':
-			return i, true
-		case c == '[':
-			j, ok := m.scriptClose(s, i+1)
-			if !ok {
-				return 0, false
+			at := stack[len(stack)-1].at
+			m.store(s, at, i, true)
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return i, true
 			}
-			i = j + 1
+			i++
 			continue
 		case c == '{' && wasWord && isExpandPrefix(s, i):
 			i += 3 // {*}: the next byte starts the word
@@ -70,28 +138,18 @@ func (m *scriptEnds) scanScriptClose(s string, i int) (end int, ok bool) {
 		case c == '{' && wasWord:
 			j, ok := m.braceSpan(s, i)
 			if !ok {
-				return 0, false
+				return fail()
 			}
 			i = j
 			continue
 		case c == '"' && wasWord:
-			j, ok := m.quoteClose(s, i+1)
-			if !ok {
-				return 0, false
-			}
-			i = j + 1
-			continue
-		case c == '$':
-			j, ok := m.varEnd(s, i)
-			if !ok {
-				return 0, false
-			}
-			i = j
+			stack = append(stack, closeFrame{readQuote, 0})
+			i++
 			continue
 		}
 		i++
 	}
-	return 0, false
+	return fail()
 }
 
 // isExpandPrefix reports whether the `{` at i, at a word start, opens a `{*}`
@@ -122,77 +180,29 @@ func commentEnd(s string, i int) int {
 	return min(i, len(s))
 }
 
-// quoteClose returns the offset of the `"` that closes a quoted word whose text
-// starts at i. Its [scripts] and `$name(` indexes may hold a `"` of their own.
-func (m *scriptEnds) quoteClose(s string, i int) (int, bool) {
-	for i < len(s) {
-		switch s[i] {
-		case '\\':
-			i += 2
-		case '"':
-			return i, true
-		case '[':
-			j, ok := m.scriptClose(s, i+1)
-			if !ok {
-				return 0, false
-			}
-			i = j + 1
-		case '$':
-			j, ok := m.varEnd(s, i)
-			if !ok {
-				return 0, false
-			}
-			i = j
-		default:
-			i++
-		}
-	}
-	return 0, false
-}
-
-// varEnd returns the offset just past the variable substitution at the `$` at i,
-// or i+1 when the `$` is literal. A `$name(` index runs to its `)`: only `\`, `$`
-// and `[` mean anything in it, so it hides a `]` or `"`.
-func (m *scriptEnds) varEnd(s string, i int) (int, bool) {
+// varHead reads the variable substitution at the `$` at i. next is the offset
+// just past it, or i+1 when the `$` is literal; when index, the substitution is
+// a `$name(` whose index runs from next to its `)`, which the caller reads: only
+// `\`, `$` and `[` mean anything in it, so it hides a `]` or `"`. ok is false
+// for a `${name}` that does not close, or holds `{` or `\` (8.6 and 9.0 differ).
+func varHead(s string, i int) (next int, index, ok bool) {
 	j := i + 1
 	if j < len(s) && s[j] == '{' {
 		for k := j + 1; k < len(s); k++ {
 			switch s[k] {
 			case '}':
-				return k + 1, true
+				return k + 1, false, true
 			case '{', '\\':
-				return 0, false
+				return 0, false, false
 			}
 		}
-		return 0, false
+		return 0, false, false
 	}
 	j = nameEnd(s, j)
 	if j >= len(s) || s[j] != '(' {
-		return max(j, i+1), true
+		return max(j, i+1), false, true
 	}
-	for j++; j < len(s); {
-		switch s[j] {
-		case '\\':
-			j += 2
-		case ')':
-			return j + 1, true
-		case '[':
-			k, ok := m.scriptClose(s, j+1)
-			if !ok {
-				return 0, false
-			}
-			j = k + 1
-		case '$':
-			k, ok := m.varEnd(s, j)
-			if !ok {
-				return 0, false
-			}
-			j = k
-		default:
-			j++
-		}
-	}
-	return 0, false
+	return j + 1, true, true
 }
 
 // nameEnd returns the offset just past the variable name that starts at i:

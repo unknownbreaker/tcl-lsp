@@ -224,7 +224,7 @@ struct BraceCounts {
     low: i32,
 }
 
-/// Go's `scanDepth`: the depth count of the [script] span at the `[` at i. Returns
+/// Go's `depthScan` (its read of one span): the depth count of the [script] span at the `[` at i. Returns
 /// the counts, the offset just past its `]` (or len), and whether it closes.
 fn scan_depth(s: &[u8], i: usize) -> (BraceCounts, usize, bool) {
     let (mut net, mut low) = (0i32, 0i32);
