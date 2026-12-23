@@ -119,32 +119,46 @@ func spanLookup(tab map[uintptr]spanEnd, s string, i int) (e spanEnd, end int, c
 	return e, 0, false, false // a shorter text stayed open; s may close it
 }
 
-// spanMemo answers the span opening at s[i] from tab when an entry applies, and
-// otherwise runs scan and remembers its answer: that the span closes at
-// s[end-1], or stays open in s. A nil m runs scan alone.
-func (m *scriptEnds) spanMemo(tab *map[uintptr]spanEnd, s string, i int, scan func() (spanEnd, int, bool)) (e spanEnd, end int, closed bool) {
-	if m == nil {
-		return scan()
+// spanHit is spanLookup in *tab, for the span opening at s[i]. A nil tab, from
+// a nil m, holds nothing.
+func spanHit(tab *map[uintptr]spanEnd, s string, i int) (e spanEnd, end int, closed, hit bool) {
+	if tab == nil {
+		return e, 0, false, false
 	}
-	if e, end, closed, hit := spanLookup(*tab, s, i); hit {
-		return e, end, closed
+	return spanLookup(*tab, s, i)
+}
+
+// spanStore remembers in *tab that the span opening at s[i] closes at s[end-1],
+// with e's counts, or, when !closed, that it stays open in s. A miss on an open
+// entry means s runs past where a shorter text stopped, so this entry, from the
+// longer s, replaces it. A nil tab, from a nil m, remembers nothing.
+func spanStore(tab *map[uintptr]spanEnd, s string, i int, e spanEnd, end int, closed bool) {
+	if tab == nil {
+		return
 	}
-	e, end, closed = scan()
 	if *tab == nil {
 		*tab = map[uintptr]spanEnd{}
 	}
-	// A miss on an open entry means s runs past where a shorter text stopped, so
-	// this entry, from the longer s, replaces it.
-	stored := e
-	stored.keep = s
+	e.keep = s
 	if closed {
-		stored.at = addr(s, end-1)
+		e.at = addr(s, end-1)
 	} else {
-		stored.open, stored.at = true, addr(s, 0)+uintptr(len(s))
+		e.open, e.at = true, addr(s, 0)+uintptr(len(s))
 	}
-	(*tab)[addr(s, i)] = stored
-	return e, end, closed
+	(*tab)[addr(s, i)] = e
 }
+
+// spansOpen remembers every span opening at an offset in open as staying open
+// in s.
+func spansOpen(tab *map[uintptr]spanEnd, s string, open []int) {
+	for _, i := range open {
+		spanStore(tab, s, i, spanEnd{}, len(s), false)
+	}
+}
+
+// spanStackBuf is how many nested spans, scripts, quoted words and indexes the
+// readers hold before their stacks move to the heap.
+const spanStackBuf = 16
 
 // depthSpan is skipBracketSpan(s, i) for the `[` at i, and whether the span
 // closes in s.
@@ -153,44 +167,73 @@ func (m *scriptEnds) depthSpan(s string, i int) (end int, closed bool) {
 	return end, closed
 }
 
+// depthFrame is a [script] span depthScan is reading: the offset of its `[`, and
+// its braces so far, as spanEnd counts them.
+type depthFrame struct{ at, net, low int }
+
 // depthScan is depthSpan, with the span's brace counts when it closes. A nested
 // span is jumped over: the depth count returns to this level exactly where that
-// span's own count closes.
-func (m *scriptEnds) depthScan(s string, i int) (e spanEnd, end int, closed bool) {
+// span's own count closes. The spans being read wait on a stack, not in nested
+// calls, so a million unclosed `[` cost no more Go stack than one (#154). Each
+// is remembered as it closes; when one stays open, so does every span around it.
+func (m *scriptEnds) depthScan(s string, i int) (spanEnd, int, bool) {
 	var tab *map[uintptr]spanEnd
 	if m != nil {
 		tab = &m.depths
 	}
-	return m.spanMemo(tab, s, i, func() (spanEnd, int, bool) { return m.scanDepth(s, i) })
-}
-
-// scanDepth is depthScan without the memo for the span at i itself.
-func (m *scriptEnds) scanDepth(s string, i int) (e spanEnd, end int, closed bool) {
-	net, low := 0, 0
+	if e, end, closed, hit := spanHit(tab, s, i); hit {
+		return e, end, closed
+	}
+	var buf [spanStackBuf]depthFrame // ordinary nesting reads without allocating
+	open := append(buf[:0], depthFrame{at: i})
 	for j := i + 1; j < len(s); {
+		top := &open[len(open)-1]
 		switch c := s[j]; {
 		case c == '\\' && j+1 < len(s):
 			j += 2
 		case c == '[':
-			inner, innerEnd, ok := m.depthScan(s, j)
-			if !ok {
-				return spanEnd{}, len(s), false
+			e, end, closed, hit := spanHit(tab, s, j)
+			switch {
+			case !hit:
+				open = append(open, depthFrame{at: j})
+				j++
+			case !closed:
+				return depthsOpen(tab, s, open)
+			default:
+				top.low = min(top.low, top.net+e.braceLow)
+				top.net += e.braceNet
+				j = end
 			}
-			low = min(low, net+inner.braceLow)
-			net += inner.braceNet
-			j = innerEnd
 		case c == ']':
-			return spanEnd{braceNet: net, braceLow: low}, j + 1, true
+			e := spanEnd{braceNet: top.net, braceLow: top.low}
+			spanStore(tab, s, top.at, e, j+1, true)
+			open = open[:len(open)-1]
+			j++
+			if len(open) == 0 {
+				return e, j, true
+			}
+			up := &open[len(open)-1]
+			up.low = min(up.low, up.net+e.braceLow)
+			up.net += e.braceNet
 		case c == '{':
-			net++
+			top.net++
 			j++
 		case c == '}':
-			net--
-			low = min(low, net)
+			top.net--
+			top.low = min(top.low, top.net)
 			j++
 		default:
 			j++
 		}
+	}
+	return depthsOpen(tab, s, open)
+}
+
+// depthsOpen remembers every span in open as staying open in s, and is
+// depthScan's answer for that.
+func depthsOpen(tab *map[uintptr]spanEnd, s string, open []depthFrame) (spanEnd, int, bool) {
+	for _, f := range open {
+		spanStore(tab, s, f.at, spanEnd{}, len(s), false)
 	}
 	return spanEnd{}, len(s), false
 }
@@ -240,36 +283,45 @@ func (m *scriptEnds) skipBraceSpan(s string, i int) int {
 }
 
 // braceSpan is skipBraceSpan for the `{` at i, and whether the span closes in
-// s. A nested span is jumped over, as in depthSpan.
+// s. A nested span is jumped over, and the spans being read wait on a stack, as
+// in depthScan.
 func (m *scriptEnds) braceSpan(s string, i int) (end int, closed bool) {
 	var tab *map[uintptr]spanEnd
 	if m != nil {
 		tab = &m.braces
 	}
-	_, end, closed = m.spanMemo(tab, s, i, func() (spanEnd, int, bool) {
-		end, closed := m.scanBrace(s, i)
-		return spanEnd{}, end, closed
-	})
-	return end, closed
-}
-
-// scanBrace is braceSpan without the memo for the span at i itself.
-func (m *scriptEnds) scanBrace(s string, i int) (end int, closed bool) {
+	if _, end, closed, hit := spanHit(tab, s, i); hit {
+		return end, closed
+	}
+	var openBuf [spanStackBuf]int
+	open := append(openBuf[:0], i) // the `{` of each span being read, outermost first
 	for j := i + 1; j < len(s); {
 		switch c := s[j]; {
 		case c == '\\' && j+1 < len(s):
 			j += 2
 		case c == '{':
-			e, ok := m.braceSpan(s, j)
-			if !ok {
+			_, end, closed, hit := spanHit(tab, s, j)
+			switch {
+			case !hit:
+				open = append(open, j)
+				j++
+			case !closed:
+				spansOpen(tab, s, open)
 				return len(s), false
+			default:
+				j = end
 			}
-			j = e
 		case c == '}':
-			return j + 1, true
+			spanStore(tab, s, open[len(open)-1], spanEnd{}, j+1, true)
+			open = open[:len(open)-1]
+			j++
+			if len(open) == 0 {
+				return j, true
+			}
 		default:
 			j++
 		}
 	}
+	spansOpen(tab, s, open)
 	return len(s), false
 }
