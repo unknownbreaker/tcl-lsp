@@ -267,3 +267,37 @@ func TestScanBracedBackslashEscapedBrace(t *testing.T) {
 		t.Fatalf(" got: %#v\nwant: %#v", got, want)
 	}
 }
+
+// Tcl splits words at a vertical tab and a form feed as at a space, around bare,
+// braced and quoted words alike, and skips them before a comment's `#` (tclsh
+// 8.6 and 9.0, #184). An escaped one, one in an index and a U+00A0 stay in the
+// word.
+func TestScanSplitsAtVerticalTabAndFormFeed(t *testing.T) {
+	w := func(ts ...string) []kt {
+		out := make([]kt, 0, len(ts)+1)
+		for _, s := range ts {
+			out = append(out, kt{KindWord, s})
+		}
+		return append(out, kt{KindEOF, ""})
+	}
+	cases := []struct {
+		src  string
+		want []kt
+	}{
+		{"return -level\v0 a", w("return", "-level", "0", "a")},
+		{"set\fx 5", w("set", "x", "5")},
+		{"\vset x\f", w("set", "x")},
+		{"list \"a\"\vb", w("list", "\"a\"", "b")},
+		{"list {a}\fb", w("list", "{a}", "b")},
+		{"list a\v\f\vb", w("list", "a", "b")},
+		{"list a\\\vb", w("list", "a\\\vb")},
+		{"puts $x(a\vb)", w("puts", "$x(a\vb)")},
+		{"list a\xc2\xa0b", w("list", "a\xc2\xa0b")},
+		{"\v# c\nputs ok", []kt{{KindComment, "# c"}, {KindNewline, "\n"}, {KindWord, "puts"}, {KindWord, "ok"}, {KindEOF, ""}}},
+	}
+	for _, c := range cases {
+		if got := summarize(Scan(c.src)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Scan(%q)\n got: %#v\nwant: %#v", c.src, got, c.want)
+		}
+	}
+}

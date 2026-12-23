@@ -1,10 +1,6 @@
 package check
 
-import (
-	"strings"
-
-	"github.com/unknownbreaker/tcl-lsp/internal/tcl"
-)
+import "github.com/unknownbreaker/tcl-lsp/internal/tcl"
 
 const unreachableCodeID = "unreachable-code"
 
@@ -21,9 +17,7 @@ const unreachableCodeID = "unreachable-code"
 // on), so any of those, or an option name Tcl computes, is silent. error takes
 // one to three arguments, and break and continue none. A break or continue
 // outside a loop is an error Tcl reports itself, so it is silent too. An
-// expanded word hides the word count, so it is silent, and so is a vertical
-// tab, form feed or carriage return in a word: Tcl splits words there, and the
-// parser does not.
+// expanded word hides the word count, so it is silent.
 func unreachableCode(cmds []tcl.Command, base int, loop bool, out []Finding) []Finding {
 	for i, c := range cmds[:max(len(cmds)-1, 0)] {
 		head, ok := exitHead(c, loop)
@@ -56,7 +50,7 @@ func exitHead(c tcl.Command, loop bool) (string, bool) {
 		return "", false
 	}
 	for _, x := range w {
-		if expands(x) || strings.ContainsAny(x.Text, "\v\f\r") {
+		if expands(x) {
 			return "", false
 		}
 	}

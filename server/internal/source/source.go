@@ -13,6 +13,42 @@ import (
 	"github.com/unknownbreaker/tcl-lsp/internal/tcl"
 )
 
+// translate returns content as Tcl reads a script file: source, package require
+// and a channel's default translation turn each CRLF and each lone CR into LF
+// (tclsh 8.6 and 9.0, #184). So a lone CR ends a command and a comment, and a
+// backslash before a CRLF continues the line. Every byte keeps its offset: a
+// lone CR becomes LF, and a CRLF becomes " \n", whose space separates words
+// wherever the LF would end one, or "\n " after a backslash that escapes it,
+// whose space the continuation then takes. Every entry below translates its
+// content first; package tcl reads a string as eval does, with no translation.
+func translate(content string) string {
+	i := strings.IndexByte(content, '\r')
+	if i < 0 {
+		return content
+	}
+	b := []byte(content)
+	for ; i < len(b); i++ {
+		if b[i] != '\r' {
+			continue
+		}
+		if i+1 == len(b) || b[i+1] != '\n' {
+			b[i] = '\n'
+			continue
+		}
+		slashes := 0
+		for j := i - 1; j >= 0 && b[j] == '\\'; j-- {
+			slashes++
+		}
+		if slashes%2 == 1 {
+			b[i], b[i+1] = '\n', ' '
+		} else {
+			b[i] = ' '
+		}
+		i++
+	}
+	return string(b)
+}
+
 // IsRVT reports whether path is a Rivet template, by extension.
 func IsRVT(path string) bool { return strings.HasSuffix(path, ".rvt") }
 
@@ -57,6 +93,7 @@ func translateRefs(doc rvt.Document, in []tcl.ContextRef) []tcl.ContextRef {
 // .rvt, name ranges are translated from the stitched script back to the .rvt;
 // wrapper-synthetic definitions (which map to -1) are dropped.
 func Defs(path, content string) []tcl.Definition {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.FileDefs(content)
 	}
@@ -72,6 +109,7 @@ func Defs(path, content string) []tcl.Definition {
 // entries (which map to -1), exactly as Defs/Refs do; the other analyses carry
 // names only, so they need no translation.
 func IndexUnit(path, content string) tcl.FileIndex {
+	content = translate(content)
 	fi, _ := indexUnit(path, content, nil)
 	return fi
 }
@@ -85,6 +123,7 @@ func IndexUnit(path, content string) tcl.FileIndex {
 // covers a command only in its own block, and is no comment when it opens a
 // `<?= ?>` block (check.Collector.CommentApplies).
 func IndexUnitChecked(path, content string) (tcl.FileIndex, []check.Finding) {
+	content = translate(content)
 	return indexUnit(path, content, &check.Collector{})
 }
 
@@ -150,6 +189,7 @@ func translateFindings(doc rvt.Document, in []check.Finding) []check.Finding {
 // Defs). The synthetic `namespace eval ::request` wrapper produces a `namespace`
 // command-ref at a wrapper offset that maps to -1; such refs are dropped.
 func Refs(path, content string) []tcl.ContextRef {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.FileRefs(content)
 	}
@@ -161,6 +201,7 @@ func Refs(path, content string) []tcl.ContextRef {
 // names only (no offsets), so no translation is required; for .rvt the stitched
 // script is parsed directly.
 func Namespaces(path, content string) map[string]*tcl.NamespaceInfo {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.FileNamespaces(content)
 	}
@@ -171,6 +212,7 @@ func Namespaces(path, content string) map[string]*tcl.NamespaceInfo {
 // Names only (no offsets), so no translation is required; for .rvt the stitched
 // script is parsed directly.
 func Classes(path, content string) map[string][]string {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.FileClasses(content)
 	}
@@ -185,6 +227,7 @@ func Classes(path, content string) map[string][]string {
 // regions (a construct opened in one <? ?> block and closed in a later one)
 // survives and spans the intervening markup.
 func Folds(path, content string) []tcl.FoldRange {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.FileFolds(content)
 	}
@@ -208,6 +251,7 @@ func Folds(path, content string) []tcl.FoldRange {
 // reaching set (caller falls back), including when every binding in it was dropped.
 // ok with no definitions means the analyzer visited the use and nothing reaches it.
 func Reaching(path, content string, offset int) ([]tcl.Definition, bool) {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.ReachingAt(content, offset)
 	}
@@ -239,6 +283,7 @@ func Reaching(path, content string, offset int) ([]tcl.Definition, bool) {
 // in SOURCE coordinates. For .rvt the offset is mapped into the stitched ::request
 // script; no translation is needed on the result (class names are plain strings).
 func ClassOf(path, content string, offset int) []string {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.ClassOf(content, offset)
 	}
@@ -257,6 +302,7 @@ func ClassOf(path, content string, offset int) []string {
 // For .rvt, offset is translated into the stitched script, the shape is
 // detected there, and the receiver offset is translated back to source.
 func ObjMethodAt(path, content string, offset int) (receiverOff int, methodName string, ok bool) {
+	content = translate(content)
 	if !IsRVT(path) {
 		return tcl.ObjMethodAt(content, offset)
 	}

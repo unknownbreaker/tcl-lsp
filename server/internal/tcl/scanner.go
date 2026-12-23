@@ -30,6 +30,13 @@ func scanWith(src string, ends *scriptEnds) []Token {
 	return s.scan()
 }
 
+// isWordSpace reports whether c separates words without ending a command: a
+// space, tab, vertical tab, form feed or carriage return, as Tcl's parser reads
+// them (tclsh 8.6 and 9.0, #184). The scanner reads a string as eval does, so a
+// carriage return here is the raw byte; a file's line ends are translated as
+// source reads them before it is parsed (package source).
+func isWordSpace(c byte) bool { return c != '\n' && isListSpace(c) }
+
 type scanner struct {
 	src            string
 	pos            int
@@ -46,8 +53,8 @@ func (s *scanner) scan() []Token {
 	for s.pos < len(s.src) {
 		c := s.src[s.pos]
 		switch {
-		case c == ' ' || c == '\t' || c == '\r':
-			s.pos++ // '\r' (incl. the CR of a CRLF) is inter-word whitespace
+		case isWordSpace(c):
+			s.pos++
 		case c == '\\' && s.pos+1 < len(s.src) && s.src[s.pos+1] == '\n':
 			s.pos += 2 // line continuation acts as whitespace
 		case c == '\n':
@@ -146,9 +153,9 @@ func (s *scanner) scanBare() (closed bool) {
 				return true
 			}
 			s.pos += 2
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';':
+		case isWordSpace(c) || c == '\n' || c == ';':
 			if openIndexes == 0 {
-				return true // '\r' terminates a bareword (CRLF parses like LF)
+				return true
 			}
 			s.pos++
 		case inBracedName:
