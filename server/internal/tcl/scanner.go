@@ -30,6 +30,13 @@ func scanWith(src string, ends *scriptEnds) []Token {
 	return s.scan()
 }
 
+// isWordSpace reports whether c separates words without ending a command: a
+// space, tab, vertical tab, form feed or carriage return, as Tcl's parser reads
+// them (tclsh 8.6 and 9.0, #184). The scanner reads a string as eval does, so a
+// carriage return here is the raw byte; a file's line ends are translated as
+// source reads them before it is parsed (package source).
+func isWordSpace(c byte) bool { return c != '\n' && isListSpace(c) }
+
 type scanner struct {
 	src            string
 	pos            int
@@ -46,8 +53,8 @@ func (s *scanner) scan() []Token {
 	for s.pos < len(s.src) {
 		c := s.src[s.pos]
 		switch {
-		case c == ' ' || c == '\t' || c == '\r':
-			s.pos++ // '\r' (incl. the CR of a CRLF) is inter-word whitespace
+		case isWordSpace(c):
+			s.pos++
 		case c == '\\' && s.pos+1 < len(s.src) && s.src[s.pos+1] == '\n':
 			s.pos += 2 // line continuation acts as whitespace
 		case c == '\n':
@@ -133,7 +140,8 @@ func (s *scanner) scanComment() {
 // ("missing )"), so no later text is read as words or commands. A
 // backslash-newline ends the word, as Tcl reads it as a word separator (#155),
 // except inside an index or a `${name}`, where it is part of the index or name.
-// A `${name}` runs to its `}`, and `$`, `(`, `)` and `[` in it are literal; 8.6
+// A `${name}` runs to its `}`, or to whitespace other than a vertical tab or form
+// feed, where Tcl reads on (#197); `$`, `(`, `)` and `[` in it are literal. 8.6
 // and 9.0 differ on a `\` or `{` in it, so a backslash pair there never ends the
 // word. closed is false when an index is still open at the end.
 func (s *scanner) scanBare() (closed bool) {
@@ -146,9 +154,11 @@ func (s *scanner) scanBare() (closed bool) {
 				return true
 			}
 			s.pos += 2
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';':
+		case inBracedName && (c == '\v' || c == '\f'):
+			s.pos++ // part of the name; other whitespace still ends the word (#197)
+		case isWordSpace(c) || c == '\n' || c == ';':
 			if openIndexes == 0 {
-				return true // '\r' terminates a bareword (CRLF parses like LF)
+				return true
 			}
 			s.pos++
 		case inBracedName:

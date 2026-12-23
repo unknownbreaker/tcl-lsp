@@ -156,7 +156,9 @@ impl<'a> Scanner<'a> {
                     }
                     self.pos += 2;
                 }
-                b' ' | b'\t' | b'\r' | b'\n' | b';' => {
+                // Part of the name; other whitespace still ends the word (#197).
+                b'\x0b' | b'\x0c' if in_braced_name => self.pos += 1,
+                b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r' | b'\n' | b';' => {
                     if open_indexes == 0 {
                         return;
                     }
@@ -209,7 +211,7 @@ impl Iterator for Scanner<'_> {
         while self.pos < s.len() {
             let c = s[self.pos];
             match c {
-                b' ' | b'\t' | b'\r' => self.pos += 1,
+                b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r' => self.pos += 1,
                 b'\\' if self.pos + 1 < s.len() && s[self.pos + 1] == b'\n' => self.pos += 2,
                 b'\n' | b';' => {
                     let start = self.pos;

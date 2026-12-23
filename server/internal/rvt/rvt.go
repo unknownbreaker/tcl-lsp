@@ -100,9 +100,10 @@ func Extract(src string) Document {
 // EchoArgs reports whether a command whose head starts at virtOff in d.Script is
 // the first command of a `<?= ?>` region: Rivet prefixes the region with
 // `puts -nonewline `, so that command's words are puts's arguments. The first
-// command is the one at the region's start past spaces, tabs and
-// backslash-newlines, which continue the puts command; a newline or semicolon
-// ends puts, so any later command does run.
+// command is the one at the region's start past word spaces (a space, tab,
+// vertical tab, form feed or carriage return) and backslash-newlines, which
+// continue the puts command; a newline or semicolon ends puts, so any later
+// command does run.
 func (d Document) EchoArgs(virtOff int) bool {
 	segs := d.Mapping
 	i := sort.Search(len(segs), func(i int) bool { return segs[i].VirtOff+segs[i].Len > virtOff })
@@ -113,8 +114,8 @@ func (d Document) EchoArgs(virtOff int) bool {
 	j := 0
 	for j < len(region) {
 		switch {
-		case region[j] == ' ' || region[j] == '\t':
-			j++
+		case strings.IndexByte(" \t\v\f\r", region[j]) >= 0:
+			j++ // word space, as Tcl's parser reads it (#184)
 		case region[j] == '\\' && j+1 < len(region) && region[j+1] == '\n':
 			j += 2
 		default:

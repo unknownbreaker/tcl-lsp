@@ -92,6 +92,9 @@ set x $x
 
 ## What a Check looks at
 
+- **Only files whose line numbers are certain:** a file whose only line ends are
+  lone carriage returns (classic Mac) gets no findings, since an editor may show it
+  as one line or as many. `tcl-lsp check` prints nothing for it.
 - **Only code that certainly runs as Tcl:** the top level, the bodies of
   `proc`, `namespace eval`, Itcl methods, constructors, destructors, class procs
   and `itcl::body`, the bodies of control-flow builtins (`if`, `while`, `for`,

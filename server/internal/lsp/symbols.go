@@ -384,6 +384,9 @@ func buildWorkspaceSymbols(entries []index.SymbolEntry, query string, sourceOf f
 			return SymbolInformation{}, false
 		}
 		lines := indexes[e.File]
+		if lines.uncertain {
+			return SymbolInformation{}, false
+		}
 		return SymbolInformation{
 			Name: e.Name,
 			Kind: kind,

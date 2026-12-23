@@ -158,7 +158,7 @@ awk -v dir="$fuzz" 'BEGIN {
 	# "|"-separated: awk splits on any whitespace when the separator is " ".
 	n = split("{|}|[|]|\"|$|\\|;|#|(|)|*|:|x|y|{*}|${|$a(|\\\n|set|puts|list", a, "|")
 	for (k = 0; k < 4; k++) { a[++n] = " "; a[++n] = "\n"; a[++n] = "x"; a[++n] = "}" }
-	a[++n] = "\t"; a[++n] = "\r"
+	a[++n] = "\t"; a[++n] = "\r"; a[++n] = "\v"; a[++n] = "\f"
 	for (f = 0; f < 4000; f++) {
 		len = int(rand() * 120); s = ""
 		for (i = 0; i < len; i++) s = s a[1 + int(rand() * n)]

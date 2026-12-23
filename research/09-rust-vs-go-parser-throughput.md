@@ -273,4 +273,5 @@ machine. Every percentage above was taken under load.
   defines, and a call to `foo` didn't resolve. Fixed by #155: a backslash-newline
   ends a bare word, except inside a `$name(` index, where it stays part of the
   index. #174 then read the index on to its `)` across spaces, newlines and `;`.
-  The Rust port mirrors both.
+  #184 made a vertical tab and a form feed split words as a space does. The Rust
+  port mirrors all three.

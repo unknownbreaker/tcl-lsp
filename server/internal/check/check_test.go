@@ -186,15 +186,24 @@ func TestUnreachableCodeHalfTyped(t *testing.T) {
 	}
 }
 
-// Tcl splits words at a vertical tab, form feed and carriage return, which the
-// parser keeps inside a word, so `return -level<VT>0 a` goes on in Tcl
-// (tclsh 8.6 and 9.0). An exit holding one is silent; CRLF line ends are not
-// part of a word and leave the hint alone.
+// Tcl splits words at a vertical tab, form feed and carriage return, so
+// `return -level<VT>0 a` goes on in Tcl (tclsh 8.6 and 9.0). Such an exit reads
+// its option and is silent, and an exit whose words hold one in a quoted word,
+// or end at one, still ends its script (#184). CRLF line ends leave the hint
+// alone.
 func TestUnreachableCodeOtherSpace(t *testing.T) {
 	for _, sp := range []string{"\v", "\f", "\r"} {
 		src := "proc p {} { return -level" + sp + "0 a; puts runs }\n"
 		if fs := only(findings(src), unreachableCodeID); len(fs) != 0 {
 			t.Errorf("%q: got %+v, want none", src, fs)
+		}
+		for _, src := range []string{
+			"proc p {} { return \"a" + sp + "b\"; puts runs }\n",
+			"proc p {} { return" + sp + "; puts runs }\n",
+		} {
+			if fs := only(findings(src), unreachableCodeID); len(fs) != 1 || src[fs[0].Start:fs[0].End] != "puts runs" {
+				t.Errorf("%q: got %+v, want one finding on puts runs", src, fs)
+			}
 		}
 	}
 	src := "proc p {} {\r\n    return\r\n    puts a\r\n}\r\n"
