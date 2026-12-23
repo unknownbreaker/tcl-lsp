@@ -1,0 +1,6 @@
+testdata/fixtures/suppression.tcl:9:1: warning self-assignment assigns b its own value
+testdata/fixtures/suppression.tcl:14:1: warning self-assignment assigns c its own value
+testdata/fixtures/suppression.tcl:18:1: warning self-assignment assigns d its own value
+testdata/fixtures/suppression.tcl:21:1: warning self-assignment assigns e its own value
+testdata/fixtures/suppression.tcl:29:5: warning self-assignment assigns y its own value
+exit 1

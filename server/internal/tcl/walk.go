@@ -164,10 +164,17 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			if b.InClassNS != classNSInherit {
 				bodyInClassNS = b.InClassNS == classNSOn
 			}
+			entered := bc.visit != nil && bc.visit.Enter != nil
 			if bc.visit != nil {
 				bc.loop = scriptLoop(cmd, base, b, c.loop)
 			}
+			if entered {
+				bc.visit.Enter(cmd, base, false)
+			}
 			walkAll(parseWith(b.Inner, c.ends), b.Base, b.NS, b.Frame, b.Scope, b.Class, b.Wrapped || inherit, bodyInClassNS, bc)
+			if entered {
+				bc.visit.Leave()
+			}
 		}
 		if joinedFrom >= 0 {
 			*c.defs = append((*c.defs)[:joinedFrom], dropLocals((*c.defs)[joinedFrom:], scope)...)

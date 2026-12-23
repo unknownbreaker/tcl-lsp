@@ -73,9 +73,23 @@ var scriptChecks = []scriptCheck{
 	{id: unreachableCodeID, run: unreachableCode},
 }
 
-// Collector gathers the findings of every Check over the commands it visits.
+// Collector gathers the findings of every Check over the commands it visits,
+// leaving out those a suppression comment silences (suppress.go).
 type Collector struct {
-	findings []Finding
+	// CommentApplies, when set, reports whether the comment starting at offset
+	// comment is, in the source as written, a comment above the command starting
+	// at offset command. A .rvt template's code blocks are joined into one
+	// script: a comment ending one block is above nothing in the next, and a `#`
+	// opening a `<?= ?>` block is an argument to puts. Unset, every one is.
+	CommentApplies func(comment, command int) bool
+	findings       []Finding
+	scopes         []scope        // the commands the visit is inside (Enter)
+	active         map[string]int // per Check id, the enclosing suppressions that hold here
+}
+
+// Visitor returns a tcl.Visit that runs every Check into col.
+func (col *Collector) Visitor() tcl.Visit {
+	return tcl.Visit{Command: col.Visit, Script: col.Script, Enter: col.Enter, Leave: col.Leave}
 }
 
 // Visit runs every Check on c. It is a tcl.Visit's Command.
@@ -86,15 +100,27 @@ func (col *Collector) Visit(c tcl.Command, base int, assumes []string) {
 	for _, ch := range checks {
 		from := len(col.findings)
 		col.findings = ch.run(c, base, col.findings)
+		if len(col.findings) > from && col.ignores(c, base, ch.id) {
+			col.findings = col.findings[:from]
+			continue
+		}
 		col.label(from, ch.id, assumes)
 	}
 }
 
-// Script runs every script Check on cmds. It is a tcl.Visit's Script.
+// Script runs every script Check on cmds. It is a tcl.Visit's Script. A
+// finding is silenced by a suppression on the command it starts in.
 func (col *Collector) Script(cmds []tcl.Command, base int, assumes []string, loop bool) {
 	for _, ch := range scriptChecks {
 		from := len(col.findings)
 		col.findings = ch.run(cmds, base, loop, col.findings)
+		kept := col.findings[:from]
+		for _, f := range col.findings[from:] {
+			if c, ok := owner(cmds, base, f.Start); !ok || !col.ignores(c, base, ch.id) {
+				kept = append(kept, f)
+			}
+		}
+		col.findings = kept
 		col.label(from, ch.id, assumes)
 	}
 }

@@ -1,0 +1,15 @@
+<html>
+<? # tcl-lsp: ignore self-assignment
+set a $a ?>
+<? # tcl-lsp: ignore self-assignment ?>
+<? set b $b ?>
+<?
+proc f {} {
+    # tcl-lsp: ignore self-assignment
+    set q $q
+    set r $r
+}
+?>
+<p><?= # tcl-lsp: ignore self-assignment
+set c $c ?></p>
+</html>

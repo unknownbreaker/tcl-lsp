@@ -35,6 +35,13 @@ type Visit struct {
 	// loop rather than being rejected (scriptLoop). The slice is shared; copy it
 	// to keep it.
 	Script func(cmds []Command, base int, assumes []string, loop bool)
+	// Enter, when set, receives a visited command, with its base, before the
+	// visit goes inside it: into the [scripts] substituted into its words
+	// (subst), which share its line, or into one of its bodies, a script of its
+	// own. Leave is called when the visit comes back out. The pairs nest, and
+	// both fields are set or neither.
+	Enter func(c Command, base int, subst bool)
+	Leave func()
 }
 
 // VisitCommands calls v for every command of src certain to run as Tcl.
@@ -303,6 +310,10 @@ func visitSubst(cmd Command, base int, ns string, frame FrameKind, scope int, cl
 	}
 	v := *c.visit
 	v.Data = nil // a substituted script's commands all run
+	if v.Enter != nil {
+		v.Enter(cmd, base, true)
+		defer v.Leave()
+	}
 	words := collectors{visit: &v, assumes: c.assumes, ends: c.ends, loop: c.loop}
 	exprs := collectors{visit: &v, assumes: assume(c.assumes, cmd), ends: c.ends, loop: c.loop}
 	walk := func(sub collectors) scriptFunc {
