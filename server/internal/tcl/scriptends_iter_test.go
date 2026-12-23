@@ -2,6 +2,7 @@ package tcl
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
 )
 
@@ -228,5 +229,33 @@ func TestSpanReadersMatchRecursiveOracle(t *testing.T) {
 		checkSpanReaders(t, m, s, order)
 		checkSpanReaders(t, m, full, r.Perm(len(full)))
 		checkSpanReaders(t, m, s, order)
+	}
+}
+
+// TestSpanReadersRememberEveryOpenFrame pins what keeps unclosed nesting linear:
+// when a span or script has no end, the reader remembers that for every span or
+// script around it too, so a later read from any of them answers at once. With
+// only the outermost remembered, `[[[...[]` re-reads the rest from each `[`.
+func TestSpanReadersRememberEveryOpenFrame(t *testing.T) {
+	const n = 40 // past the stack's array, so the heap part is covered too
+	cases := []struct {
+		name string
+		src  string
+		read func(m *scriptEnds, s string)
+		memo func(m *scriptEnds) int
+		want int
+	}{
+		{"depthScan", strings.Repeat("[", n), func(m *scriptEnds, s string) { m.depthScan(s, 0) }, func(m *scriptEnds) int { return len(m.depths) }, n},
+		{"braceSpan", strings.Repeat("{", n), func(m *scriptEnds, s string) { m.braceSpan(s, 0) }, func(m *scriptEnds) int { return len(m.braces) }, n},
+		// The interior after the last `[` is empty, and the memo skips an empty text.
+		{"scriptClose", strings.Repeat("[", n), func(m *scriptEnds, s string) { m.scriptClose(s, 1) }, func(m *scriptEnds) int { return len(m.ends) }, n - 1},
+		{"scriptClose through words and indexes", strings.Repeat(`[x "$a([`, n), func(m *scriptEnds, s string) { m.scriptClose(s, 1) }, func(m *scriptEnds) int { return len(m.ends) }, 2*n - 1},
+	}
+	for _, c := range cases {
+		m := &scriptEnds{}
+		c.read(m, c.src)
+		if got := c.memo(m); got != c.want {
+			t.Errorf("%s: remembered %d open spans, want %d", c.name, got, c.want)
+		}
 	}
 }

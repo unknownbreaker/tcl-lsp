@@ -27,21 +27,31 @@ func TestDeepUnterminatedNestingReturns(t *testing.T) {
 		shape string
 		n     int
 		runs  []string
+		name  string // for a shape too long to name the subtest
 	}
 	var inputs []input
 	// The shapes #154 reported, at the depth it reported.
 	for _, shape := range []string{"[", `"[`, "[x ", "[{"} {
-		inputs = append(inputs, input{shape, 1000000, []string{"Scan", "IndexUnit"}})
+		inputs = append(inputs, input{shape, 1000000, []string{"Scan", "IndexUnit"}, ""})
 	}
 	// Every way one script, word or index nests another, through every entry.
 	for _, shape := range []string{"[", `"[`, "[x ", "[{", "{", "{[", "$a([", "[$a(", `["`, "[{*}"} {
-		inputs = append(inputs, input{shape, 200000, []string{"Scan", "IndexUnit", "IndexUnitChecked", "rvt"}})
+		inputs = append(inputs, input{shape, 200000, []string{"Scan", "IndexUnit", "IndexUnitChecked", "rvt"}, ""})
 	}
+	// A `]` among them: each span still reads once, since the spans around one
+	// that stays open are remembered as open too.
+	inputs = append(inputs,
+		input{strings.Repeat("[", 50000) + "]", 1, []string{"IndexUnit"}, `"["×50000+"]"`},
+		input{strings.Repeat("[[]", 50000), 1, []string{"IndexUnit"}, `"[[]"×50000`})
 	t.Run("group", func(t *testing.T) {
 		for _, in := range inputs {
 			src := strings.Repeat(in.shape, in.n)
+			label := in.name
+			if label == "" {
+				label = fmt.Sprintf("%q×%d", in.shape, in.n)
+			}
 			for _, name := range in.runs {
-				t.Run(fmt.Sprintf("%s/%q×%d", name, in.shape, in.n), func(t *testing.T) {
+				t.Run(name+"/"+label, func(t *testing.T) {
 					t.Parallel()
 					start := time.Now()
 					runs[name](src)
