@@ -83,7 +83,7 @@ type Collector struct {
 	// opening a `<?= ?>` block is an argument to puts. Unset, every one is.
 	CommentApplies func(comment, command int) bool
 	findings       []Finding
-	scopes         []scope        // the commands the visit is inside (Enter)
+	enclosing      []enclosing    // the commands the visit is inside (Enter)
 	active         map[string]int // per Check id, the enclosing suppressions that hold here
 }
 

@@ -37,8 +37,8 @@ type Visit struct {
 	Script func(cmds []Command, base int, assumes []string, loop bool)
 	// Enter, when set, receives a visited command, with its base, before the
 	// visit goes inside it: into the [scripts] substituted into its words
-	// (subst), which share its line, or into one of its bodies, a script of its
-	// own. Leave is called when the visit comes back out. The pairs nest, and
+	// (subst), which are part of the command, or into one of its bodies, a
+	// script of its own. Leave is called when the visit comes back out. The pairs nest, and
 	// both fields are set or neither.
 	Enter func(c Command, base int, subst bool)
 	Leave func()

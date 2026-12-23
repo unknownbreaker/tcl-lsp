@@ -24,8 +24,8 @@ type Command struct {
 	// as KindComment tokens with the KindNewline tokens between them: each
 	// comment starts its line, and no blank line, separator or other command
 	// comes between them and the command's first word. Offsets are those of
-	// Words. It shares the scanner's token list, so a run costs no allocation.
-	// Nothing but the Checks' suppressions reads it.
+	// Words. It shares the scanner's token list, so a run costs no allocation;
+	// hold a Command only as long as its parse.
 	Comments []Token
 	// srcHead is the head's first word as written, set only when bareModeledHead
 	// spelled the head bare. A call reference names what the source names: `::catch`

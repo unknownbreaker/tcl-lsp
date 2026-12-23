@@ -7,29 +7,31 @@ import (
 )
 
 // A suppression is a comment line `# tcl-lsp: ignore <check-id>` directly above
-// a command (tcl.Command.Comments). It silences that one Check's findings on
-// that command, and on the commands of the [scripts] substituted into its
-// words, which share its line. A body the command runs, there or in one of
-// those scripts, is a script of its own, whose commands take their own
-// suppressions. There is no ignore-everything
-// form, one comment names one Check, and an id no Check has silences nothing.
+// a command (tcl.Command.Comments). Suppressions may be stacked, one Check
+// each, with only suppressions between them and the command. One silences its
+// Check's findings on that command and on the commands of the [scripts]
+// substituted into its words, which are part of the command wherever they
+// break lines. A body the command runs, there or in one of those scripts, is a
+// script of its own, whose commands take their own suppressions. There is no
+// ignore-everything form, and an id no Check has silences nothing.
 
-// suppressedID returns the Check id comment names, or "" when comment is no
-// suppression: `#`, `tcl-lsp:`, `ignore` and the id, each part separated from
-// the next by spaces or tabs, and then only spaces, tabs or the carriage
-// return of a CRLF line.
+// suppressedID returns the Check id comment, a comment token's text, names, or
+// "" when comment is no suppression: `#`, `tcl-lsp:`, `ignore` and the id, each
+// part separated from the next by spaces or tabs, and then only spaces, tabs or
+// the carriage return of a CRLF line. An id holds no backslash, so a comment
+// continued onto the next line names none.
 func suppressedID(comment string) string {
 	rest, ok := strings.CutPrefix(comment, "#")
-	for _, part := range []string{"tcl-lsp:", "ignore"} {
-		if rest, ok = cutSpaced(rest, part); !ok {
+	for _, part := range []string{"tcl-lsp:", "ignore", ""} {
+		if !ok {
 			return ""
 		}
+		rest, ok = cutSpaced(rest, part)
 	}
-	id := strings.TrimLeft(rest, " \t")
-	if len(id) == len(rest) {
+	if !ok {
 		return "" // `ignoreX` names no id
 	}
-	id = strings.TrimRight(id, " \t\r")
+	id := strings.TrimRight(rest, " \t\r")
 	if id == "" || strings.ContainsAny(id, " \t\r\n\\") {
 		return ""
 	}
@@ -45,11 +47,11 @@ func cutSpaced(s, part string) (string, bool) {
 	return strings.CutPrefix(t, part)
 }
 
-// scope is a command the visit is inside (tcl.Visit.Enter).
-type scope struct {
-	ids   []string       // the Checks the command's suppressions name, inside its [scripts]
+// enclosing is a command the visit is inside (tcl.Visit.Enter).
+type enclosing struct {
+	ids   []string       // inside its [scripts]: the Checks its suppressions name
 	saved map[string]int // inside a body: the enclosing counts, restored on Leave
-	body  bool
+	body  bool           // the visit is inside one of its bodies, not its [scripts]
 }
 
 // Enter records that the visit goes inside c. Inside its [scripts] (subst),
@@ -57,32 +59,31 @@ type scope struct {
 // enclosing ones do. It is a tcl.Visit's Enter.
 func (col *Collector) Enter(c tcl.Command, base int, subst bool) {
 	if !subst {
-		col.scopes = append(col.scopes, scope{saved: col.active, body: true})
+		col.enclosing = append(col.enclosing, enclosing{saved: col.active, body: true})
 		col.active = nil
 		return
 	}
 	var ids []string
-	for _, cm := range c.Comments {
-		if id := col.suppression(c, base, cm); id != "" {
-			if col.active == nil {
-				col.active = map[string]int{}
-			}
-			col.active[id]++
-			ids = append(ids, id)
+	col.suppressions(c, base, func(id string) bool {
+		if col.active == nil {
+			col.active = map[string]int{}
 		}
-	}
-	col.scopes = append(col.scopes, scope{ids: ids})
+		col.active[id]++
+		ids = append(ids, id)
+		return false
+	})
+	col.enclosing = append(col.enclosing, enclosing{ids: ids})
 }
 
 // Leave ends the latest Enter. It is a tcl.Visit's Leave.
 func (col *Collector) Leave() {
-	sc := col.scopes[len(col.scopes)-1]
-	col.scopes = col.scopes[:len(col.scopes)-1]
-	if sc.body {
-		col.active = sc.saved
+	e := col.enclosing[len(col.enclosing)-1]
+	col.enclosing = col.enclosing[:len(col.enclosing)-1]
+	if e.body {
+		col.active = e.saved
 		return
 	}
-	for _, id := range sc.ids {
+	for _, id := range e.ids {
 		col.active[id]--
 	}
 }
@@ -91,28 +92,29 @@ func (col *Collector) Leave() {
 // relative to base, or above a command whose [scripts] hold c in the same
 // script, names id.
 func (col *Collector) ignores(c tcl.Command, base int, id string) bool {
-	if col.active[id] > 0 {
-		return true
-	}
-	for _, cm := range c.Comments {
-		if col.suppression(c, base, cm) == id {
+	return col.active[id] > 0 || col.suppressions(c, base, func(got string) bool { return got == id })
+}
+
+// suppressions calls yield with the id of each suppression stacked directly
+// above c, whose word offsets are relative to base, nearest first, until yield
+// returns true, and reports whether it did. The stack ends at the first
+// comment line that is no suppression, or that does not apply to c
+// (CommentApplies).
+func (col *Collector) suppressions(c tcl.Command, base int, yield func(id string) bool) bool {
+	for k := len(c.Comments) - 1; k >= 0; k-- {
+		cm := c.Comments[k]
+		if cm.Kind != tcl.KindComment {
+			continue // a newline between two comment lines
+		}
+		id := suppressedID(cm.Text)
+		if id == "" || col.CommentApplies != nil && !col.CommentApplies(base+cm.Start, base+c.Words[0].Start) {
+			return false
+		}
+		if yield(id) {
 			return true
 		}
 	}
 	return false
-}
-
-// suppression returns the Check id cm, a token of c.Comments, names, or "" when
-// it is no suppression or does not apply to c (CommentApplies).
-func (col *Collector) suppression(c tcl.Command, base int, cm tcl.Token) string {
-	if cm.Kind != tcl.KindComment {
-		return ""
-	}
-	id := suppressedID(cm.Text)
-	if id == "" || col.CommentApplies != nil && !col.CommentApplies(base+cm.Start, base+c.Words[0].Start) {
-		return ""
-	}
-	return id
 }
 
 // owner returns the command of cmds, whose word offsets are relative to base,

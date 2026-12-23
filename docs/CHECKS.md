@@ -58,22 +58,25 @@ set x $x
 ```
 
 - **One Check per comment.** There is no ignore-everything form. To silence two
-  Checks, stack two comments; other comment lines may sit among them:
+  Checks, stack two suppressions directly above the command. The stack ends at
+  the first ordinary comment line, so put any explanation above it:
 
   ```tcl
-  # tcl-lsp: ignore duplicate-logic
   # Both branches are kept while the new path is tested.
+  # tcl-lsp: ignore duplicate-logic
   # tcl-lsp: ignore constant-condition
   if {1 == 1} {set mode a} else {set mode a}
   ```
 
 - **One command.** It covers the command below it and the `[commands]`
-  substituted into that command's words, which share its line. It does not cover
+  substituted into that command's words, even where a substitution runs onto
+  later lines. It does not cover
   the command after it, a later command on the same line (`set a 1; set b $b`),
   or the commands inside a body, such as an `if` or `proc` body, whether the
   command runs it or a `[command]` in its words does (`set ok [catch {…}]`):
   put the comment above the command in the body. For `unreachable-code`, put it
-  above the first command that never runs.
+  above the first command that never runs; dead code on the exit's own line
+  (`return; puts x`) has no line above it, so move it to a line of its own.
 - **Directly above.** A blank line between the comment and the command breaks
   it, and so does a comment that follows a command on its line
   (`set a 1 ;# tcl-lsp: ignore …`). A comment that opens a body, right after
