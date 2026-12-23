@@ -138,11 +138,30 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    // A backslash-newline ends the word (Tcl reads it as a separator), except
+    // inside a `$name(` index; `indexes` counts the open ones (#155).
     fn scan_bare(&mut self) {
         let s = self.src;
+        let mut indexes = 0usize;
         while self.pos < s.len() {
             match s[self.pos] {
-                b'\\' if self.pos + 1 < s.len() => self.pos += 2,
+                b'\\' if self.pos + 1 < s.len() => {
+                    if s[self.pos + 1] == b'\n' && indexes == 0 {
+                        return;
+                    }
+                    self.pos += 2;
+                }
+                b'$' => {
+                    self.pos = name_end(s, self.pos + 1);
+                    if self.pos < s.len() && s[self.pos] == b'(' {
+                        indexes += 1;
+                        self.pos += 1;
+                    }
+                }
+                b')' if indexes > 0 => {
+                    indexes -= 1;
+                    self.pos += 1;
+                }
                 b'[' => self.scan_bracket(),
                 b' ' | b'\t' | b'\r' | b'\n' | b';' => return,
                 _ => self.pos += 1,

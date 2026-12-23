@@ -126,13 +126,29 @@ func (s *scanner) scanComment() {
 	s.emit(KindComment, start, s.pos)
 }
 
-// scanBare advances past a bareword, stopping at unescaped word terminators.
+// scanBare advances past a bareword, stopping at unescaped word terminators. A
+// backslash-newline ends the word, as in Tcl, which reads it as a word
+// separator (#155), except inside a `$name(` index, where it is part of the
+// index. indexes counts the open indexes; a `)` closes the innermost.
 func (s *scanner) scanBare() {
+	indexes := 0
 	for s.pos < len(s.src) {
 		c := s.src[s.pos]
 		switch {
 		case c == '\\' && s.pos+1 < len(s.src):
+			if s.src[s.pos+1] == '\n' && indexes == 0 {
+				return
+			}
 			s.pos += 2
+		case c == '$':
+			s.pos = nameEnd(s.src, s.pos+1)
+			if s.pos < len(s.src) && s.src[s.pos] == '(' {
+				indexes++
+				s.pos++
+			}
+		case c == ')' && indexes > 0:
+			indexes--
+			s.pos++
 		case c == '[':
 			s.scanBracket()
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';':
