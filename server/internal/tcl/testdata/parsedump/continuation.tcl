@@ -9,4 +9,8 @@ b
 puts $x(a\
 b) $y(a)\
 c
+puts ${a\
+b} $x(${q)r}\
+s) ${n$m(}\
+t
 set last \

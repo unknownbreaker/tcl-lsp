@@ -128,25 +128,33 @@ func (s *scanner) scanComment() {
 
 // scanBare advances past a bareword, stopping at unescaped word terminators. A
 // backslash-newline ends the word, as in Tcl, which reads it as a word
-// separator (#155), except inside a `$name(` index, where it is part of the
-// index. indexes counts the open indexes; a `)` closes the innermost.
+// separator (#155), except inside a `$name(` index or a `${name}`, where it is
+// part of the index or name. indexes counts the open indexes; a `)` closes the
+// innermost. In a `${name}`, up to its `}`, the word reads as it did before
+// #155: 8.6 and 9.0 differ on a `\` or `{` there, and `$` and `)` mean nothing.
 func (s *scanner) scanBare() {
-	indexes := 0
+	indexes, inName := 0, false
 	for s.pos < len(s.src) {
 		c := s.src[s.pos]
 		switch {
 		case c == '\\' && s.pos+1 < len(s.src):
-			if s.src[s.pos+1] == '\n' && indexes == 0 {
+			if s.src[s.pos+1] == '\n' && indexes == 0 && !inName {
 				return
 			}
 			s.pos += 2
-		case c == '$':
+		case c == '}' && inName:
+			inName = false
+			s.pos++
+		case c == '$' && !inName && s.pos+1 < len(s.src) && s.src[s.pos+1] == '{':
+			inName = true
+			s.pos += 2
+		case c == '$' && !inName:
 			s.pos = nameEnd(s.src, s.pos+1)
 			if s.pos < len(s.src) && s.src[s.pos] == '(' {
 				indexes++
 				s.pos++
 			}
-		case c == ')' && indexes > 0:
+		case c == ')' && indexes > 0 && !inName:
 			indexes--
 			s.pos++
 		case c == '[':

@@ -36,3 +36,38 @@ func TestProcNameEndsAtContinuation(t *testing.T) {
 		}
 	}
 }
+
+// In Tcl (8.6 and 9.0) `${a\<newline>[foo]}` is one word, the variable named
+// `a\<newline>[foo]`: the `[foo]` is part of the braced name and runs nothing.
+// So the only reference to proc foo is the real call on the last line.
+func TestBracedVarNameHidesCall(t *testing.T) {
+	src := "proc foo {} {}\nputs ${a\\\n[foo]}\nfoo\n"
+	ix := index.New()
+	ix.IndexFile("x.tcl", src)
+	def := strings.Index(src, "foo")
+	refs := New(ix).References("x.tcl", src, def)
+	call := strings.LastIndex(src, "foo")
+	for _, r := range refs {
+		if r.NameStart != def && r.NameStart != call {
+			t.Errorf("References(foo) includes %+v (text %q); Tcl runs no foo there", r, src[r.NameStart:r.NameEnd])
+		}
+	}
+}
+
+// A call at the head, written `foo\<newline> arg`, reaches proc foo.
+func TestCallHeadBeforeContinuation(t *testing.T) {
+	for _, file := range []string{"x.tcl", "x.rvt"} {
+		src := "proc foo {a} {}\nfoo\\\n  1\n"
+		if strings.HasSuffix(file, ".rvt") {
+			src = "<?\n" + src + "?>\n"
+		}
+		ix := index.New()
+		ix.IndexFile(file, src)
+		call := strings.LastIndex(src, "foo")
+		locs := New(ix).Definition(file, src, call)
+		def := strings.Index(src, "foo")
+		if len(locs) != 1 || locs[0].NameStart != def {
+			t.Errorf("%s: Definition(call) = %+v, want foo at %d", file, locs, def)
+		}
+	}
+}
