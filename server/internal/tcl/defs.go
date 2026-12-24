@@ -109,7 +109,7 @@ func emitDefs(c Command, base int, ns string, frame FrameKind, scope int, class 
 	}
 	// A proc defined through a decorator macro (`CACHE_PROC proc name args body`), or
 	// one that a multi-word eval or uplevel may define.
-	if nameWord, _, _, ok := spelledProc(w); ok {
+	if nameWord, _, _, ok := decoratedProcDef(w); ok {
 		if name, ok := nestedDefName(nameWord.Text, ns, frame, class, wrapped, inClassNS); ok {
 			*out = append(*out, Definition{
 				Kind:      DefProc,
@@ -837,7 +837,7 @@ func fallbackNestedNames(c Command, frame FrameKind, class string, wrapped, inCl
 	var name string
 	if (isCmd(w, "proc") || isItclClassCmd(w)) && len(w) >= 2 && isPlainName(w[1]) {
 		name = w[1].Text
-	} else if nw, _, _, ok := spelledProc(w); ok {
+	} else if nw, _, _, ok := decoratedProcDef(w); ok {
 		name = nw.Text
 	}
 	if name == "" || strings.Contains(name, "::") {

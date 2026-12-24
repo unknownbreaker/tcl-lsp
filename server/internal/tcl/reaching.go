@@ -1,6 +1,9 @@
 package tcl
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // ReachingAt returns the local-variable bindings that may reach the use at byte
 // offset useOff in src, as Definition values (Kind DefLocal/DefGlobalLink, with
@@ -526,31 +529,21 @@ func joinsWords(w []Word) bool {
 }
 
 // isLevel reports whether w, uplevel's first word with a script after it, is or may
-// be its level: an integer, `#` and an integer, or a value known only at run time.
-// Any other literal is part of the script, or an error (`#x`, `1.5`), and then
-// nothing runs (tclsh 8.6 and 9.0). Tcl trims the space around an integer, but reads
-// ` #0` as a script.
+// be its level: an integer, or `#` and an integer. A word known only at run time may
+// be one unless it starts as none can (`foo$l`). Any other literal is a script word,
+// or an error, and then nothing runs (tclsh 8.6 and 9.0, which differ on `2nd`). Tcl
+// trims the space around an integer, but reads ` #0` as a script.
 func isLevel(w Word) bool {
 	v, ok := decodedLiteral(w)
 	if !ok {
-		return true
+		b, known := leadingByte(w)
+		return !known || strings.IndexByte("#+-0123456789"+tclSpace, b) >= 0
 	}
 	if w.Kind == WordBraced {
 		v = strings.ReplaceAll(v, "\\\n", " ")
 	}
-	v = strings.Trim(strings.TrimPrefix(v, "#"), tclSpace)
-	if v != "" && (v[0] == '+' || v[0] == '-') {
-		v = v[1:]
-	}
-	if v == "" || v[0] < '0' || v[0] > '9' {
-		return false
-	}
-	for i := range len(v) {
-		if !isNameByte(v[i]) {
-			return false
-		}
-	}
-	return true
+	n, err := strconv.ParseInt(strings.Trim(strings.TrimPrefix(v, "#"), tclSpace), 0, 64)
+	return err == nil && n >= 0
 }
 
 // tclSpace is the space Tcl trims around an integer: ASCII only, unlike
@@ -649,10 +642,9 @@ func declaresMember(c Command) bool {
 
 // sameScopeBodies returns the child bodies of c that are not a new scope. Bodies
 // that start one (proc, decorated proc, namespace eval, itcl::class, itcl::body, OO
-// members) do not run here, so their bindings cannot reach. Neither do the words of
-// a multi-word uplevel, which are no bodies (joinsWords).
+// members) do not run here, so their bindings cannot reach.
 func (a *analyzer) sameScopeBodies(c Command, base int) []bodyScope {
-	if declaresMember(c) || joinsWords(c.Words) {
+	if declaresMember(c) {
 		return nil
 	}
 	var bodies []bodyScope
@@ -807,8 +799,14 @@ func (a *analyzer) collectBindings(cmds []Command, base int, into *reachSet, eve
 		if !every && !bodiesRunHere(c) {
 			continue
 		}
+		// A multi-word uplevel's word may be argument text, so what it binds is not
+		// certain, but an eval in it still distrusts the code after it.
+		gens := into
+		if joinsWords(c.Words) {
+			gens = &reachSet{}
+		}
 		for _, b := range a.sameScopeBodies(c, base) {
-			a.collectScript(b.Inner, b.Base, into, every)
+			a.collectScript(b.Inner, b.Base, gens, every)
 		}
 	}
 }
@@ -880,8 +878,12 @@ func (a *analyzer) visitBodyHoldingUse(c Command, base int, in reachSet) {
 // recordSkipped records the bindings in the same-scope bodies of a command the
 // analyzer passes over without descending.
 func (a *analyzer) recordSkipped(c Command, base int) {
+	into := &a.skipped
+	if joinsWords(c.Words) {
+		into = &reachSet{} // see collectBindings
+	}
 	for _, b := range a.sameScopeBodies(c, base) {
-		a.collectScript(b.Inner, b.Base, &a.skipped, true)
+		a.collectScript(b.Inner, b.Base, into, true)
 	}
 }
 

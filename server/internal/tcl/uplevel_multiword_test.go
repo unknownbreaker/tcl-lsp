@@ -11,7 +11,7 @@ import (
 func TestReachingMultiWordUplevelBracedWordsNotAScope(t *testing.T) {
 	var cases []silentReachCase
 	for _, h := range []string{"uplevel", `"uplevel"`, "::uplevel", "{*}uplevel"} {
-		for _, l := range []string{"", "0 ", "1 ", "#0 ", `\#0 `, "{ 0} ", "$l ", "[l] ", "foo ", "{*}$l foo "} {
+		for _, l := range []string{"", "0 ", "1 ", "#0 ", `\#0 `, "{ 0} ", "$l ", "[l] ", "foo ", "{*}$l foo ", "foo$l ", `"foo $l" `, "2nd ", "1.5 ", "1e3 "} {
 			c := h + " " + l
 			cases = append(cases,
 				silentReachCase{c + "decorator in a proc", "proc p {} { set x 0; " + c + "DECO proc g {} {set x 1; puts $x} }", "$x}"},
@@ -25,6 +25,11 @@ func TestReachingMultiWordUplevelBracedWordsNotAScope(t *testing.T) {
 	}
 	runSilentReachCases(t, append(cases,
 		silentReachCase{"a word that is no level", "set x 0\nuplevel { #0} {set x 1; puts $x}\n", "$x}"},
+		silentReachCase{"a level only 9.0 reads as a command", "proc p {} { set x 0; uplevel 2nd {set x 1; puts $x} }", "$x}"},
+		silentReachCase{"a word no level starts with", "proc p {l} { set x 0; uplevel foo$l {set x 1; puts $x} }", "$x}"},
+		silentReachCase{"a fraction", "set x 0\nuplevel 1.5 {set x 1; puts $x}\n", "$x}"},
+		silentReachCase{"an unread eval in the word", "proc p {l s} {\n  set x 0\n  uplevel $l {set y 1;} {set x 1; eval $s}\n  puts $x\n}", "$x\n}"},
+		silentReachCase{"the same in an unknown body", "proc p {l s} {\n  set x 0\n  foo {uplevel $l {set y 1;} {set x 1; eval $s}}\n  puts $x\n}", "$x\n}"},
 		silentReachCase{"the word binds nothing after it", "proc p {} {\n  uplevel 1 list {set x 1}\n  puts $x\n}", "$x\n}"},
 		silentReachCase{"nor inside an unknown body", "proc p {} {\n  foo {uplevel 1 list {set x 1}}\n  puts $x\n}", "$x\n}"},
 	))
@@ -34,7 +39,7 @@ func TestReachingMultiWordUplevelBracedWordsNotAScope(t *testing.T) {
 // at run time.
 func TestReachingOneScriptUplevelKept(t *testing.T) {
 	var cases []reachCase
-	for _, l := range []string{"", "0 ", "00 ", "1 ", "#0 ", `\#0 `, `"#0" `, "{ 0} ", "{\\\n0} ", "0x1 ", "$l ", "[l] ", "{*}$l ", "{*}$l 1 "} {
+	for _, l := range []string{"", "0 ", "00 ", "1 ", "#0 ", `\#0 `, `"#0" `, "{ 0} ", "{\\\n0} ", "0x1 ", "$l ", "[l] ", "{*}$l ", "{*}$l 1 ", "#$l ", "1$l "} {
 		cases = append(cases, reachCase{l + "at page level", "set y 0; uplevel " + l + "{set x 1; puts $x}", "$x}", []int{1 + strings.Count(l, "\n")}})
 	}
 	runReachCases(t, append(cases,

@@ -326,22 +326,15 @@ func procBodyNS(name, ns string) string {
 // word before `proc`. Words *after* BODY (e.g. `-ttl 60`, `-log debug`) are macro
 // flags and are ignored, so the body need not be the command's last word. The
 // head must not be `proc` (handled directly by the proc cases) nor a list/data
-// builtin (so `lappend x proc foo {} {}` is not misread), nor an eval or uplevel
-// that joins its words (joinsWords): `eval DECO proc g {} {body}` runs
-// `DECO proc g {} <body's text>`, so its braced word is never g's body (#140, #150),
-// though it may define g (spelledProc). This covers single, argument-taking, and stacked decorators, a qualified NAME, and
-// trailing flags.
+// builtin (so `lappend x proc foo {} {}` is not misread). This covers single,
+// argument-taking, and stacked decorators, a qualified NAME, and trailing flags.
+//
+// An eval or uplevel may head it too. Its words join into one script (joinsWords),
+// which may define NAME (`uplevel #0 proc g {a} {b}` does; tclsh 8.6 and 9.0) or not
+// (`uplevel #0 DECO proc g {} {body}` runs `DECO proc g {} <body's text>`). So NAME
+// is Joined, and the braced word keeps the proc's scope and namespace, apart from the
+// scope around it, but is never read as its body (#140, #150).
 func decoratedProcDef(w []Word) (name, args, body Word, ok bool) {
-	if joinsWords(w) {
-		return
-	}
-	return spelledProc(w)
-}
-
-// spelledProc is decoratedProcDef with an eval's or uplevel's words let through. The
-// script they join may define NAME (`uplevel #0 proc g {a} {b}` does; tclsh 8.6 and
-// 9.0), so a lookup of NAME must not go on to another command.
-func spelledProc(w []Word) (name, args, body Word, ok bool) {
 	if len(w) < 5 || w[0].Kind != WordBare || listOrDataHeads[w[0].Text] {
 		return // need at least DECORATOR proc NAME ARGS BODY, head a decorator word
 	}

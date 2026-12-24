@@ -51,8 +51,8 @@ func (r *Resolver) localAt(file, src string, offset int) (name string, scope int
 		// A QUALIFIED $var in a proc body ($::gvar, $app::x) is never a
 		// proc-local in TCL -- it names the namespace variable directly -- so it
 		// must fall through to workspace resolution, not be claimed as a local.
-		// One in a proc written inside a multi-word eval's or uplevel's braced word names nothing
-		// certain (ref.JoinedLocal).
+		// Some in a multi-word eval's or uplevel's braced word name nothing certain
+		// (ref.JoinedLocal).
 		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc && !ref.JoinedLocal &&
 			offset >= ref.Ref.Start && offset < ref.Ref.End &&
 			!strings.Contains(ref.Ref.Name, "::") {
@@ -649,7 +649,7 @@ func (r *Resolver) localReferences(file, src, name string, scope int) []index.Lo
 		}
 	}
 	for _, ref := range source.Refs(file, src) {
-		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc &&
+		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc && !ref.JoinedLocal &&
 			ref.Ref.Name == name && ref.Scope == scope {
 			add(ref.Ref.Start, ref.Ref.End)
 		}

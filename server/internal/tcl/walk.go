@@ -53,13 +53,17 @@ type collectors struct {
 	// (createdNames), in every body, run or not.
 	created *[]string
 	// joined says the commands are inside a multi-word eval's or uplevel's braced word
-	// (joinsWords), and joinedScope is the scope that command sits in.
+	// (joinsWords). joinedScope is the scope an eval's word runs in, or noScope in an
+	// uplevel's, which may run in another frame.
 	joined      bool
 	joinedScope int
 	// ends serves the whole walk, so script ends found while parsing a body are
 	// not found again for its references (scriptends.go). nil remembers nothing.
 	ends *scriptEnds
 }
+
+// noScope is no proc's scope (a scope is an offset in the source).
+const noScope = -1
 
 // walkFile walks the whole of src with the collectors in c, giving the walk one
 // memo of script ends (scriptends.go). It is the entry point of every File*.
@@ -99,7 +103,7 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			if isCmd(w, "proc") && len(w) >= 4 && w[len(w)-1].Kind == WordBraced {
 				_, bodyBase := bracedInner(w[len(w)-1], base)
 				emitProcParams(w[2], base, ns, bodyBase, class, c.defs)
-			} else if _, args, body, ok := decoratedProcDef(w); ok {
+			} else if _, args, body, ok := decoratedProcDef(w); ok && !joinsWords(w) {
 				_, bodyBase := bracedInner(body, base)
 				emitProcParams(args, base, ns, bodyBase, class, c.defs)
 			} else if args, ok := methodArgs(w, frame); ok && len(bodies) > 0 {
@@ -165,9 +169,12 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 		// nothing instead of going on to another command, class or variable.
 		joinedFrom := -1
 		if joinsWords(w) {
-			if !c.joined {
-				bc.joined, bc.joinedScope = true, scope
+			if isCmd(w, "uplevel") {
+				bc.joinedScope = noScope
+			} else if !c.joined {
+				bc.joinedScope = scope
 			}
+			bc.joined = true
 			bc.classes = c.maybeClasses
 			if c.defs != nil {
 				joinedFrom = len(*c.defs)
