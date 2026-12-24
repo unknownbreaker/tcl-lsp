@@ -9,19 +9,12 @@ type NamespaceInfo struct {
 	Path    []string
 	Exports []string
 	Imports []string
-	// Uncertain says a multi-word eval's braced word may set this namespace's path
-	// or imports: what it would set is not listed here (#151).
-	Uncertain bool
-}
-
-// markUncertain marks in m each namespace whose path or imports joined, the
-// declarations of a multi-word eval's braced word, may set.
-func markUncertain(m, joined map[string]*NamespaceInfo) {
-	for ns, info := range joined {
-		if info.Uncertain || len(info.Path) > 0 || len(info.Imports) > 0 {
-			ensureNS(m, ns).Uncertain = true
-		}
-	}
+	// MaybePath and MaybeImports are what a multi-word eval's braced word would set,
+	// which may never run (#151). PathUnsure says such a word has a `namespace path`,
+	// which would replace Path, perhaps with nothing.
+	MaybePath    []string
+	MaybeImports []string
+	PathUnsure   bool
 }
 
 // FileNamespaces parses src and returns per-namespace declarations, keyed by the
@@ -33,13 +26,18 @@ func FileNamespaces(src string) map[string]*NamespaceInfo {
 	return m
 }
 
-func recordNSDecl(c Command, ns string, m map[string]*NamespaceInfo) {
+// recordNSDecl records in m what c declares for ns. joined says c is in a multi-word
+// eval's braced word, so its path and imports go to the Maybe fields.
+func recordNSDecl(c Command, ns string, joined bool, m map[string]*NamespaceInfo) {
 	w := c.Words
 	if !isCmd(w, "namespace") || len(w) < 3 || w[1].Kind != WordBare {
 		return
 	}
 	switch w[1].Text {
 	case "export":
+		if joined {
+			return
+		}
 		info := ensureNS(m, ns)
 		for _, pw := range w[2:] {
 			if pw.Text == "" || pw.Text[0] == '-' {
@@ -53,10 +51,20 @@ func recordNSDecl(c Command, ns string, m map[string]*NamespaceInfo) {
 			if pw.Text == "" || pw.Text[0] == '-' {
 				continue // skip flags like -force
 			}
-			info.Imports = append(info.Imports, qualifyNamespace(unbrace(pw.Text), ns))
+			pattern := qualifyNamespace(unbrace(pw.Text), ns)
+			if joined {
+				info.MaybeImports = append(info.MaybeImports, pattern)
+			} else {
+				info.Imports = append(info.Imports, pattern)
+			}
 		}
 	case "path":
 		info := ensureNS(m, ns)
+		if joined {
+			info.MaybePath = append(info.MaybePath, parsePathList(w[2], ns)...)
+			info.PathUnsure = true
+			return
+		}
 		info.Path = parsePathList(w[2], ns) // `namespace path` sets (replaces) the path
 	}
 }

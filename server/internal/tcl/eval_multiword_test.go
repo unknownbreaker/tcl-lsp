@@ -1,7 +1,6 @@
 package tcl
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
@@ -117,7 +116,8 @@ func TestDefsMultiWordEvalDecoratorDefinesNoProc(t *testing.T) {
 // Nothing in a multi-word eval's braced word is indexed: `eval list {proc h {} {}}`
 // runs `list proc h {} {}`, so no definition of any kind, inherit edge or namespace
 // declaration in the word is certain (tclsh 8.6 and 9.0; #140, #151). What it may
-// create is kept as MaybeCommands and an Uncertain namespace.
+// set up is kept apart: Joined definitions, never a local, MaybeClasses, and the
+// namespace's Maybe fields.
 func TestMultiWordEvalWordIndexesNothing(t *testing.T) {
 	word := "{set x 1; global gl; upvar 1 u v; proc h {a} {set b 1; global g2; set g2 1}; set ::n 1; " +
 		"array set ::arr {}; DECO proc d {} {}; namespace eval q {variable w; namespace path ::p; proc i {} {}}; " +
@@ -131,20 +131,28 @@ func TestMultiWordEvalWordIndexesNothing(t *testing.T) {
 					t.Errorf("FileAll(%q) defines %+v, want nothing from the word", src, d)
 				}
 			}
-			if len(fi.Classes) != 0 {
-				t.Errorf("FileAll(%q).Classes = %v, want none", src, fi.Classes)
+			if len(fi.Classes) != 0 || len(fi.MaybeClasses) != 1 {
+				t.Errorf("FileAll(%q) Classes = %v, want none, MaybeClasses = %v, want K's", src, fi.Classes, fi.MaybeClasses)
+			}
+			if fd := FileDefs(src); len(fd) != len(fi.Defs) {
+				t.Errorf("FileDefs(%q) = %+v, want FileAll's %+v", src, fd, fi.Defs)
+			}
+			for _, d := range fi.Joined {
+				if !d.Joined || d.Kind == DefLocal || d.Kind == DefGlobalLink {
+					t.Errorf("FileAll(%q).Joined has %+v, want only marked definitions and no local", src, d)
+				}
 			}
 			ns := "::"
 			if strings.HasPrefix(wrap[0], "namespace") {
 				ns = "::ns"
 			}
 			for _, name := range []string{"h", "d", "q::i", "K"} {
-				if !slices.Contains(fi.MaybeCommands, qualifyName(name, ns)) {
-					t.Errorf("FileAll(%q).MaybeCommands = %v, missing %s", src, fi.MaybeCommands, name)
+				if len(defsNamed(fi.Joined, qualifyName(name, ns))) != 1 {
+					t.Errorf("FileAll(%q).Joined = %+v, want one %s", src, fi.Joined, name)
 				}
 			}
-			if q := fi.Namespaces[qualifyName("q", ns)]; q == nil || !q.Uncertain || len(q.Path) != 0 {
-				t.Errorf("FileAll(%q).Namespaces q = %+v, want uncertain with no path", src, q)
+			if q := fi.Namespaces[qualifyName("q", ns)]; q == nil || !q.PathUnsure || len(q.Path) != 0 || len(q.MaybePath) != 1 {
+				t.Errorf("FileAll(%q).Namespaces q = %+v, want only an unsure path", src, q)
 			}
 		}
 	}
@@ -158,11 +166,11 @@ func TestOneWordEvalStillIndexes(t *testing.T) {
 			t.Errorf("one-word eval defines %d %s, want 1: %+v", len(defsNamed(fi.Defs, name)), name, fi.Defs)
 		}
 	}
-	if q := fi.Namespaces["::q"]; q == nil || q.Uncertain || len(q.Path) != 1 {
+	if q := fi.Namespaces["::q"]; q == nil || q.PathUnsure || len(q.Path) != 1 {
 		t.Errorf("::q = %+v, want its path and no uncertainty", q)
 	}
-	if len(fi.MaybeCommands) != 0 {
-		t.Errorf("MaybeCommands = %v, want none", fi.MaybeCommands)
+	if len(fi.Joined) != 0 {
+		t.Errorf("Joined = %+v, want none", fi.Joined)
 	}
 }
 
@@ -173,6 +181,7 @@ func TestReachingInAProcInAMultiWordEvalWordSilent(t *testing.T) {
 		{"page level", "eval list {proc h {} {set x 1; puts $x}}\n", "$x}"},
 		{"parameter", "eval foo {proc h {x} {puts $x}}\n", "$x}"},
 		{"in a proc", "proc p {} {\n  set x 0\n  eval list {proc h {} {set x 1; puts $x}}\n}\n", "$x}"},
+		{"nested proc", "eval list {proc h {} {proc k {} {set x 1; puts $x}}}\n", "$x}"},
 		{"in an if", "eval list {proc h {} {if {1} {set x 1; puts $x}}}\n", "$x}"},
 	})
 }
