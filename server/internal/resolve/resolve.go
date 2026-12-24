@@ -3,6 +3,7 @@
 package resolve
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/unknownbreaker/tcl-lsp/internal/index"
@@ -50,7 +51,9 @@ func (r *Resolver) localAt(file, src string, offset int) (name string, scope int
 		// A QUALIFIED $var in a proc body ($::gvar, $app::x) is never a
 		// proc-local in TCL -- it names the namespace variable directly -- so it
 		// must fall through to workspace resolution, not be claimed as a local.
-		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc &&
+		// One in a proc written inside a multi-word eval's braced word names nothing
+		// certain (ref.JoinedLocal).
+		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc && !ref.JoinedLocal &&
 			offset >= ref.Ref.Start && offset < ref.Ref.End &&
 			!strings.Contains(ref.Ref.Name, "::") {
 			return ref.Ref.Name, ref.Scope, ref.Ref.Element, true
@@ -144,57 +147,90 @@ func (r *Resolver) localDefinition(file, src, name string, scope int, element bo
 	return []index.Location{{File: file, Name: name, Kind: tcl.DefLocal, NameStart: firstStart, NameEnd: firstEnd}}
 }
 
+// isJoined reports whether Tcl may never make the definition l.
+func isJoined(l index.Location) bool { return l.Joined }
+
+// certain returns locs, the sites of one command or member, or nil when any is
+// Joined: Tcl may run that one or not, so which site a use reaches is not certain
+// (`proc h {} {...}; eval {set y 1;} {proc h {} {...}}` calls the second h; tclsh
+// 8.6 and 9.0).
+func certain(locs []index.Location) []index.Location {
+	if slices.ContainsFunc(locs, isJoined) {
+		return nil
+	}
+	return locs
+}
+
+// withoutJoined returns locs without the Joined ones, for a list of a symbol's
+// declarations rather than the one a use reaches.
+func withoutJoined(locs []index.Location) []index.Location {
+	return slices.DeleteFunc(slices.Clone(locs), isJoined)
+}
+
 // methodInClass looks up method name in the class identified by classFQ,
 // walking the inheritance chain depth-first (first match wins). Returns the
-// method's definition sites, or nil if not found.
+// method's definition sites, or nil if there are none or they are not certain.
 func (r *Resolver) methodInClass(classFQ, name string) []index.Location {
-	return r.classMethods(r.methodOwner(classFQ, name), name)
+	owner, sure := r.methodOwner(classFQ, name)
+	if !sure {
+		return nil
+	}
+	return r.classMethods(owner, name)
 }
 
 // classMethods returns the definition sites of method name declared in classFQ
-// itself (no inheritance walk), or nil.
+// itself (no inheritance walk), or nil when there are none or one is not certain.
 func (r *Resolver) classMethods(classFQ, name string) []index.Location {
 	if ci := r.ix.Class(classFQ); ci != nil {
-		return ci.Methods[name]
+		return certain(ci.Methods[name])
 	}
 	return nil
 }
 
 // methodOwner returns the class that defines the method name seen from classFQ:
 // classFQ itself or the first base, depth-first, that declares it. It returns ""
-// when no class in the chain does. A visited set guards against inheritance
-// cycles. It only reads the class table, so a parallel scan may call it.
-func (r *Resolver) methodOwner(classFQ, name string) string {
+// when no class in the chain does. sure is false when the owner is not certain: it
+// is reached through an inherit in a multi-word eval's braced word, or the method
+// may be defined in one (index.Location.Joined). A visited set guards against
+// inheritance cycles. It only reads the class table, so a parallel scan may call it.
+func (r *Resolver) methodOwner(classFQ, name string) (owner string, sure bool) {
 	return r.methodOwnerSeen(classFQ, name, map[string]bool{})
 }
 
-func (r *Resolver) methodOwnerSeen(classFQ, name string, seen map[string]bool) string {
+func (r *Resolver) methodOwnerSeen(classFQ, name string, seen map[string]bool) (owner string, sure bool) {
 	classFQ = r.ix.CanonicalClass(classFQ)
 	if seen[classFQ] {
-		return ""
+		return "", true
 	}
 	seen[classFQ] = true
 	ci := r.ix.Class(classFQ)
 	if ci == nil {
-		return ""
+		return "", true
 	}
-	if len(ci.Methods[name]) > 0 {
-		return classFQ
+	if locs := ci.Methods[name]; len(locs) > 0 {
+		return classFQ, certain(locs) != nil
 	}
-	// Walk bases depth-first; first match wins.
-	for _, base := range ci.Inherit {
-		if owner := r.methodOwnerSeen(base, name, seen); owner != "" {
-			return owner
+	// Walk bases depth-first; first match wins. The bases that may not be there go
+	// first: when they are, a later `inherit` fails, and a match makes it unsure.
+	for _, base := range ci.MaybeInherit {
+		if owner, _ = r.methodOwnerSeen(base, name, seen); owner != "" {
+			return owner, false
 		}
 	}
-	return ""
+	for _, base := range ci.Inherit {
+		if owner, sure = r.methodOwnerSeen(base, name, seen); owner != "" {
+			return owner, sure
+		}
+	}
+	return "", true
 }
 
 // intraClassOwner returns the class whose method a bare command call inside a
 // class method body runs, or "" when the call is not one (it then resolves as an
 // ordinary command). ambiguous is true when a method of that name exists but the
 // call is in a custom command's body (`after 0 {m}`, `uplevel #0 {m}`, a wrapper),
-// which may run it in the method or elsewhere: the call answers nothing. The call
+// which may run it in the method or elsewhere, or when the method itself is not
+// certain (methodOwner): the call answers nothing. The call
 // must run in the class namespace: a method-like body (ref.InClassNS), or a
 // qualified proc or `namespace eval` inside one that names the class namespace
 // (`proc ::K::r`). One naming another namespace (`proc ::p`, `proc ::K::sub::r`)
@@ -210,9 +246,11 @@ func (r *Resolver) intraClassOwner(ref *tcl.ContextRef) (owner string, ambiguous
 	inClassNS := (ref.Frame == tcl.FrameProc && ref.InClassNS) || ref.Namespace == class
 	if !inClassNS {
 		substituted := strings.ContainsAny(ref.Namespace, "$[")
-		return "", substituted && r.methodOwner(class, ref.Ref.Name) != ""
+		owner, _ := r.methodOwner(class, ref.Ref.Name)
+		return "", substituted && owner != ""
 	}
-	if owner = r.methodOwner(class, ref.Ref.Name); owner != "" && ref.Wrapped {
+	owner, sure := r.methodOwner(class, ref.Ref.Name)
+	if owner != "" && (ref.Wrapped || !sure) {
 		return "", true
 	}
 	return owner, false
@@ -220,32 +258,41 @@ func (r *Resolver) intraClassOwner(ref *tcl.ContextRef) (owner string, ambiguous
 
 // ivarInClass looks up instance variable name in the class identified by
 // classFQ, walking the inheritance chain depth-first (first match wins).
-// Returns the ivar's declaration sites, or nil if not found. A visited set
-// guards against inheritance cycles.
+// Returns the ivar's declaration sites, or nil if there are none or the match is
+// not certain (as for methodOwner). A visited set guards against
+// inheritance cycles.
 func (r *Resolver) ivarInClass(classFQ, name string) []index.Location {
-	return r.ivarInClassSeen(classFQ, name, map[string]bool{})
+	locs, _ := r.ivarInClassSeen(classFQ, name, map[string]bool{})
+	return locs
 }
 
-func (r *Resolver) ivarInClassSeen(classFQ, name string, seen map[string]bool) []index.Location {
+// ivarInClassSeen is ivarInClass's walk. found says a class in the chain has the
+// variable, even when no site of it is certain, so the walk stops there.
+func (r *Resolver) ivarInClassSeen(classFQ, name string, seen map[string]bool) (locs []index.Location, found bool) {
 	classFQ = r.ix.CanonicalClass(classFQ)
 	if seen[classFQ] {
-		return nil
+		return nil, false
 	}
 	seen[classFQ] = true
 	ci := r.ix.Class(classFQ)
 	if ci == nil {
-		return nil
+		return nil, false
 	}
 	if locs := ci.Ivars[name]; len(locs) > 0 {
-		return locs
+		return certain(locs), true
 	}
-	// Walk bases depth-first; first match wins.
-	for _, base := range ci.Inherit {
-		if locs := r.ivarInClassSeen(base, name, seen); len(locs) > 0 {
-			return locs
+	// Walk bases depth-first, as methodOwnerSeen does; first match wins.
+	for _, base := range ci.MaybeInherit {
+		if _, found := r.ivarInClassSeen(base, name, seen); found {
+			return nil, true
 		}
 	}
-	return nil
+	for _, base := range ci.Inherit {
+		if locs, found := r.ivarInClassSeen(base, name, seen); found {
+			return locs, true
+		}
+	}
+	return nil, false
 }
 
 // Definition returns the definition site(s) for the symbol at byte offset in
@@ -319,7 +366,8 @@ func (r *Resolver) Definition(file, src string, offset int) []index.Location {
 // reference binds to, by TCL precedence. Intra-class method resolution comes
 // first: a bare command call inside a class method body resolves to a method on
 // the current class (or its bases), ahead of the global command path. Definition
-// and CommandRefKind share it so a call's color agrees with its jump.
+// and CommandRefKind share it so a call's color agrees with its jump. A candidate
+// that a multi-word eval's braced word may define answers nothing.
 func (r *Resolver) refDefinition(ref *tcl.ContextRef, file string) []index.Location {
 	if owner, ambiguous := r.intraClassOwner(ref); ambiguous {
 		return nil
@@ -329,7 +377,7 @@ func (r *Resolver) refDefinition(ref *tcl.ContextRef, file string) []index.Locat
 	side := sideOfRef(ref.Ref.Kind)
 	for _, name := range r.candidates(ref, file) {
 		if locs := r.lookupSide(name, file, side); len(locs) > 0 {
-			return locs
+			return certain(locs)
 		}
 	}
 	return nil
@@ -374,7 +422,10 @@ func (r *Resolver) commandRefCandidates(ref *tcl.ContextRef, file string) []stri
 		return nil
 	}
 	ns := r.commandNamespace(ref)
-	cands := r.commandCandidates(ref.Ref.Name, ns, file)
+	cands, sure := r.commandCandidates(ref.Ref.Name, ns, file)
+	if !sure {
+		return nil
+	}
 	if r.ix.HasMaybeCommands() {
 		// A proc an `itcl::body` with a fallback class key defines may be the
 		// command a candidate names (index.MaybeCommand): reaching one before a
@@ -388,9 +439,11 @@ func (r *Resolver) commandRefCandidates(ref *tcl.ContextRef, file string) []stri
 			}
 		}
 	}
-	if ref.Wrapped && ns != ref.Namespace &&
-		r.firstDefined(cands, file) != r.firstDefined(r.commandCandidates(ref.Ref.Name, "::", file), file) {
-		return nil
+	if ref.Wrapped && ns != ref.Namespace {
+		global, sure := r.commandCandidates(ref.Ref.Name, "::", file)
+		if !sure || r.firstDefined(cands, file) != r.firstDefined(global, file) {
+			return nil
+		}
 	}
 	return cands
 }
@@ -436,13 +489,32 @@ const itclParserNS = "::itcl::parser"
 // the same order without imports, which bring in commands, not namespaces
 // (research/08, miss 1; tclsh 8.6 and 9.0 agree). file is the calling document: in
 // a template, a page-local namespace takes only that page's path and imports.
-func (r *Resolver) commandCandidates(name, ns, file string) []string {
+//
+// A multi-word eval's braced word may add to the path or imports of ns, or replace
+// its path. sure is then false when the first command defined is not the same
+// whether or not the word runs. What the word may add is tried ahead of the rest,
+// since a plain import after it fails when the name is taken (tclsh 8.6 and 9.0).
+func (r *Resolver) commandCandidates(name, ns, file string) (cands []string, sure bool) {
 	if strings.HasPrefix(name, "::") {
-		return []string{name}
+		return []string{name}, true
 	}
-	cands := []string{qualify(name, ns)} // current namespace
-
 	path, imports := r.namespaceDecls(ns, file)
+	maybePath, maybeImports, pathUnsure := r.namespaceMaybe(ns, file)
+	cands = candidatesIn(name, ns, path, imports)
+	if len(maybeImports) == 0 && !pathUnsure {
+		return cands, true
+	}
+	if pathUnsure {
+		cands = candidatesIn(name, ns, nil, imports)
+	}
+	all := candidatesIn(name, ns, slices.Concat(maybePath, path), slices.Concat(maybeImports, imports))
+	return cands, r.firstDefined(all, file) == r.firstDefined(cands, file)
+}
+
+// candidatesIn is commandCandidates for a relative name, given the path and imports
+// of ns.
+func candidatesIn(name, ns string, path, imports []string) []string {
+	cands := []string{qualify(name, ns)} // current namespace
 	if isQualified(name) {
 		imports = nil
 	}
@@ -481,6 +553,15 @@ func (r *Resolver) namespaceDecls(ns, file string) (path, imports []string) {
 		return r.ix.NamespaceDeclsIn(file, ns)
 	}
 	return r.ix.Namespace(ns)
+}
+
+// namespaceMaybe is namespaceDecls for what a multi-word eval's braced word may set
+// (index.NamespaceMaybe).
+func (r *Resolver) namespaceMaybe(ns, file string) (path, imports []string, pathUnsure bool) {
+	if pageLocalNS(file, ns) {
+		return r.ix.NamespaceMaybeIn(file, ns)
+	}
+	return r.ix.NamespaceMaybe(ns)
 }
 
 // pageLocalNS reports whether namespace ns, seen from file, is page-local: file is
@@ -649,8 +730,9 @@ type refScan struct {
 
 // warmNamespaces populates the index's namespace cache for every namespace
 // referenced by work, single-threaded. Command resolution only ever queries
-// index.Namespace(r.commandNamespace(ref)), plus "::" for a wrapper's body in a
-// method (commandRefCandidates), so warming that set guarantees the subsequent
+// index.Namespace, and index.NamespaceMaybe from the same cache, for
+// r.commandNamespace(ref), plus "::" for a wrapper's body in a method
+// (commandRefCandidates), so warming that set guarantees the subsequent
 // parallel scan finds every entry already cached (read-only).
 func (r *Resolver) warmNamespaces(work []refScan) {
 	seen := map[string]bool{"::": true}
@@ -810,14 +892,17 @@ func (r *Resolver) targetAt(file, src string, offset int) (symbol, bool) {
 	return symbol{}, false
 }
 
-// declarations returns the definition sites of a symbol: a method's declarations
+// declarations returns the certain definition sites of a symbol: a method's declarations
 // in its class (a class-body `method` and any `itcl::body`), else the FQ name's
 // definitions on its side.
 func (r *Resolver) declarations(target symbol, file string) []index.Location {
 	if target.class != "" {
-		return r.classMethods(target.class, target.name)
+		if ci := r.ix.Class(target.class); ci != nil {
+			return withoutJoined(ci.Methods[target.name])
+		}
+		return nil
 	}
-	return r.lookupSide(target.name, file, target.side)
+	return withoutJoined(r.lookupSide(target.name, file, target.side))
 }
 
 // targetKind returns the target's DEFINITION kind for the protocol layer. It is
@@ -859,11 +944,14 @@ func sideOfDef(k tcl.DefKind) nameSide {
 }
 
 // lookupSide returns the definition sites of a fully-qualified name on one side of
-// the name table, with lookupScoped's page-local scoping.
+// the name table, with lookupScoped's page-local scoping. A command's Joined sites
+// are included, since a lookup that reaches one must stop there; an answer leaves
+// them out (certain). A variable's are left out here: it has one candidate name, and
+// each site left does write it.
 func (r *Resolver) lookupSide(name, file string, side nameSide) []index.Location {
 	var kept []index.Location
 	for _, l := range r.lookupScoped(name, file) {
-		if sideOfDef(l.Kind) == side {
+		if sideOfDef(l.Kind) == side && !(l.Joined && side == sideVariable) {
 			kept = append(kept, l)
 		}
 	}

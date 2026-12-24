@@ -110,6 +110,17 @@ func Defs(path, content string) []tcl.Definition {
 	return translateDefs(doc, tcl.FileDefs(doc.Script))
 }
 
+// DefsJoined is Defs with the definitions in a multi-word eval's braced word kept
+// (tcl.Definition.Joined), for callers that ask which body holds an offset.
+func DefsJoined(path, content string) []tcl.Definition {
+	content = sourceLineEnds(content)
+	if !IsRVT(path) {
+		return tcl.FileDefsJoined(content)
+	}
+	doc := rvt.Extract(content)
+	return translateDefs(doc, tcl.FileDefsJoined(doc.Script))
+}
+
 // IndexUnit returns every per-file analysis the index needs (tcl.FileIndex) for
 // content in SOURCE coordinates, from a SINGLE parse -- and, for .rvt, a single
 // Extract. It is the workspace index's entry point (index.IndexFile); callers
@@ -163,6 +174,7 @@ func indexUnit(path, content string, col *check.Collector) (tcl.FileIndex, []che
 	}
 	fi := tcl.FileAllVisit(doc.Script, v)
 	fi.Defs = translateDefs(doc, fi.Defs)
+	fi.Joined = translateDefs(doc, fi.Joined)
 	fi.Refs = translateRefs(doc, fi.Refs)
 	if col == nil {
 		return fi, nil

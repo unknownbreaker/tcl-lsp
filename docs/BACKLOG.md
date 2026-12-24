@@ -109,11 +109,13 @@ ones, each rare. "Same on `main@26f8ab2`" means the fixes did not cause it.
   whose body cannot complete no longer runs `next`, since v0.6.7.) So is
   `switch $k { a {set x 1; return} default {set x 2} }; puts $x`, which answers both lines though
   Tcl says the first arm cannot reach: a `switch` exit joins every arm.
-- **A proc, namespace or namespace variable inside a multi-word `eval`'s braced word.**
-  `eval list {proc h {} {...}}` runs `list proc h {} ...`, so no `h` exists, yet `h` is indexed and
-  its body answers as a proc's, as a wrapper's body is (`with {proc h ...}`). `eval foo {set ::x 1}`
-  still defines `::x`, though `foo` gets the words as arguments. Only the eval's word itself is never
-  a scope, and binds no local (#140; #151).
+- **Definitions inside a multi-word `eval`'s braced word.** Since v0.15.5 nothing in the word is
+  reported as a definition (#151): `eval list {proc h {} {...}}` runs `list proc h {} ...`, so no `h`
+  exists. The word may still run (`eval {set y 1;} {proc h {} {}}` does define `h`), and the server
+  does not tell the two apart. The index keeps such definitions marked (`tcl.Definition.Joined`), and
+  a command or member lookup that finds one under a name answers nothing, since another site or the
+  next candidate may be wrong. `$::x` still answers its other `set`s, which do write it. Only the
+  eval's trailing braced word is read, so a definition in an earlier word is not marked.
 - **Multi-word `uplevel` words read as a body.** `uplevel 0 DECO proc g {} {set x 1; puts $x}` in a
   proc, and `uplevel #0 list {set x 1; puts $x}` at page level, answer `set x 1` though uplevel joins
   its words as eval does and x stays 0 (tclsh 8.6 and 9.0); `uplevel #0 DECO proc g {} {...}` defines

@@ -141,7 +141,10 @@ func (s *Server) incomingCalls(p CallHierarchyIncomingCallsParams) []CallHierarc
 		}
 		var from CallHierarchyItem
 		var key string
-		if d, found := enclosingDef(source.Defs(l.File, csrc), l.NameStart); found {
+		if d, found := enclosingDef(source.DefsJoined(l.File, csrc), l.NameStart); found {
+			if d.Joined {
+				continue // a proc a multi-word eval may never define: its caller is not certain
+			}
 			from = callItem(l.File, d.Name, d.Kind, d.NameStart, d.NameEnd, lines)
 			key = l.File + "#" + strconv.Itoa(d.NameStart)
 		} else {
@@ -171,7 +174,7 @@ func (s *Server) outgoingCalls(p CallHierarchyOutgoingCallsParams) []CallHierarc
 		return nil
 	}
 	src := s.sourceOf(a.file)
-	defs := source.Defs(a.file, src)
+	defs := source.DefsJoined(a.file, src)
 
 	// Find the anchor's body span among the file's definitions.
 	var span tcl.Definition

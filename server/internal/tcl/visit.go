@@ -55,17 +55,21 @@ func FileAllVisit(src string, v *Visit) FileIndex {
 	fi := FileIndex{
 		Namespaces: map[string]*NamespaceInfo{},
 		Classes:    map[string][]string{},
+
+		MaybeClasses: map[string][]string{},
 	}
 	walkFile(src, collectors{
 		defs:    &fi.Defs,
 		refs:    &fi.Refs,
 		ns:      fi.Namespaces,
 		classes: fi.Classes,
-		maybe:   &fi.MaybeCommands,
-		created: &fi.Created,
-		visit:   v,
+
+		maybeClasses: fi.MaybeClasses,
+		maybe:        &fi.MaybeCommands,
+		created:      &fi.Created,
+		visit:        v,
 	})
-	fi.Defs = promoteLinkedAssignments(fi.Defs)
+	fi.Defs, fi.Joined = splitJoined(promoteLinkedAssignments(fi.Defs))
 	return fi
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -25,6 +26,10 @@ type Location struct {
 	Kind      tcl.DefKind
 	NameStart int
 	NameEnd   int
+	// Joined: Tcl may never make this definition (tcl.Definition.Joined). It is never
+	// an answer, and a command or member lookup that finds one under a name answers
+	// nothing: another site or the next candidate may be wrong.
+	Joined bool
 }
 
 // ClassInfo aggregates per-class member and inheritance information collected
@@ -34,6 +39,9 @@ type ClassInfo struct {
 	Methods  map[string][]Location // method name -> definition sites (inline + itcl::body)
 	Ivars    map[string][]Location // ivar name -> declaration sites
 	Inherit  []string              // fully-qualified base class names (deduplicated)
+	// MaybeInherit lists the bases a multi-word eval's braced word would add
+	// (tcl.FileIndex.MaybeClasses).
+	MaybeInherit []string
 }
 
 // Index holds workspace-visible definitions (procs and namespace variables)
@@ -51,6 +59,7 @@ type Index struct {
 	classes          map[string]*ClassInfo                    // classFQ -> aggregated class info
 	fileClassKeys    map[string][]string                      // file -> class FQs it contributed to
 	fileClassInherit map[string]map[string][]string           // file -> classFQ -> inherit edges from that file
+	fileClassMaybe   map[string]map[string][]string           // the same for tcl.FileIndex.MaybeClasses
 	// fallbacks maps a class FQ to the fallback class keys (tcl.FallbackClass)
 	// that may name it, as their local or global candidate, so Class can merge
 	// the members an `itcl::body` recorded under such a key.
@@ -72,6 +81,11 @@ type Index struct {
 type nsMerged struct {
 	path    []string
 	imports []string
+	// maybePath, maybeImports and pathUnsure merge the tcl.NamespaceInfo fields of
+	// the same names.
+	maybePath    []string
+	maybeImports []string
+	pathUnsure   bool
 }
 
 // New returns an empty Index.
@@ -86,6 +100,7 @@ func New() *Index {
 		classes:          map[string]*ClassInfo{},
 		fileClassKeys:    map[string][]string{},
 		fileClassInherit: map[string]map[string][]string{},
+		fileClassMaybe:   map[string]map[string][]string{},
 		fallbacks:        map[string]map[string]bool{},
 		maybeCmds:        map[string]int{},
 		fileMaybe:        map[string][]string{},
@@ -152,7 +167,7 @@ func commandTails(unit tcl.FileIndex) []string {
 			out = append(out, name)
 		}
 	}
-	for _, d := range unit.Defs {
+	for _, d := range slices.Concat(unit.Defs, unit.Joined) {
 		switch d.Kind {
 		case tcl.DefProc, tcl.DefClass:
 			add(d.Name)
@@ -207,8 +222,8 @@ func (ix *Index) storeUnit(path, content string, unit tcl.FileIndex) {
 	// Track which class FQs this file touches (for RemoveFile bookkeeping).
 	classKeysSeen := map[string]bool{}
 
-	for _, d := range unit.Defs {
-		loc := Location{File: path, Name: d.Name, Kind: d.Kind, NameStart: d.NameStart, NameEnd: d.NameEnd}
+	for _, d := range slices.Concat(unit.Defs, unit.Joined) {
+		loc := Location{File: path, Name: d.Name, Kind: d.Kind, NameStart: d.NameStart, NameEnd: d.NameEnd, Joined: d.Joined}
 		switch d.Kind {
 		case tcl.DefProc, tcl.DefNamespaceVar, tcl.DefClass:
 			ix.defsByName[d.Name] = append(ix.defsByName[d.Name], loc)
@@ -240,22 +255,27 @@ func (ix *Index) storeUnit(path, content string, unit tcl.FileIndex) {
 	// by two files survives removal of either one. (The old delta model
 	// credited only the first-indexed file, and removing it dropped the edge
 	// even though another file still declared it.)
-	for classFQ, bases := range unit.Classes {
-		ix.ensureClass(classFQ)
-		classKeysSeen[classFQ] = true
-		if ix.fileClassInherit[path] == nil {
-			ix.fileClassInherit[path] = map[string][]string{}
-		}
-		seen := map[string]bool{}
-		var asserted []string
-		for _, base := range bases {
-			if !seen[base] {
-				seen[base] = true
-				asserted = append(asserted, base)
+	for _, edges := range []struct {
+		from map[string][]string
+		to   map[string]map[string][]string
+	}{{unit.Classes, ix.fileClassInherit}, {unit.MaybeClasses, ix.fileClassMaybe}} {
+		for classFQ, bases := range edges.from {
+			ix.ensureClass(classFQ)
+			classKeysSeen[classFQ] = true
+			if edges.to[path] == nil {
+				edges.to[path] = map[string][]string{}
 			}
+			seen := map[string]bool{}
+			var asserted []string
+			for _, base := range bases {
+				if !seen[base] {
+					seen[base] = true
+					asserted = append(asserted, base)
+				}
+			}
+			edges.to[path][classFQ] = asserted
+			ix.rebuildInherit(classFQ)
 		}
-		ix.fileClassInherit[path][classFQ] = asserted
-		ix.rebuildInherit(classFQ)
 	}
 
 	// Record the set of class keys this file contributed.
@@ -283,18 +303,22 @@ func (ix *Index) ensureClass(fq string) *ClassInfo {
 	return ix.classes[fq]
 }
 
-// rebuildInherit recomputes fq's merged Inherit list from every indexed file's
-// raw assertions. Files are visited in sorted order (deterministic across
-// removals); within a file, edges keep declaration order; duplicates across
-// files collapse to first occurrence. For the common single-file case this
-// reduces to that file's declaration order.
+// rebuildInherit recomputes fq's merged Inherit and MaybeInherit lists from every
+// indexed file's raw assertions.
 func (ix *Index) rebuildInherit(fq string) {
-	ci := ix.classes[fq]
-	if ci == nil {
-		return
+	if ci := ix.classes[fq]; ci != nil {
+		ci.Inherit = mergeEdges(ix.fileClassInherit, fq)
+		ci.MaybeInherit = mergeEdges(ix.fileClassMaybe, fq)
 	}
+}
+
+// mergeEdges merges the edges every file asserts for the class fq. Files are
+// visited in sorted order (deterministic across removals); within a file, edges
+// keep declaration order; duplicates across files collapse to first occurrence.
+// For the common single-file case this reduces to that file's declaration order.
+func mergeEdges(byFile map[string]map[string][]string, fq string) []string {
 	var files []string
-	for f, m := range ix.fileClassInherit {
+	for f, m := range byFile {
 		if len(m[fq]) > 0 {
 			files = append(files, f)
 		}
@@ -303,14 +327,14 @@ func (ix *Index) rebuildInherit(fq string) {
 	seen := map[string]bool{}
 	var merged []string
 	for _, f := range files {
-		for _, base := range ix.fileClassInherit[f][fq] {
+		for _, base := range byFile[f][fq] {
 			if !seen[base] {
 				seen[base] = true
 				merged = append(merged, base)
 			}
 		}
 	}
-	ci.Inherit = merged
+	return merged
 }
 
 // RemoveFile drops all definitions and stored source contributed by path.
@@ -349,6 +373,7 @@ func (ix *Index) RemoveFile(path string) {
 	// Drop the file's raw inherit assertions FIRST so rebuildInherit below
 	// derives each class's merged Inherit from the remaining files only.
 	delete(ix.fileClassInherit, path)
+	delete(ix.fileClassMaybe, path)
 	for _, fq := range ix.fileClassKeys[path] {
 		ci := ix.classes[fq]
 		if ci == nil {
@@ -377,7 +402,7 @@ func (ix *Index) RemoveFile(path string) {
 		// Re-derive the merged inherit list from the remaining files' assertions.
 		ix.rebuildInherit(fq)
 		// Drop class entry entirely when no contributions remain.
-		if len(ci.DefSites) == 0 && len(ci.Methods) == 0 && len(ci.Ivars) == 0 && len(ci.Inherit) == 0 {
+		if len(ci.DefSites) == 0 && len(ci.Methods) == 0 && len(ci.Ivars) == 0 && len(ci.Inherit) == 0 && len(ci.MaybeInherit) == 0 {
 			delete(ix.classes, fq)
 			if local, global, ok := tcl.FallbackClass(fq); ok {
 				for _, c := range []string{local, global} {
@@ -434,6 +459,7 @@ func (ix *Index) Class(fq string) *ClassInfo {
 		}
 		cp := *ci
 		cp.Inherit = ix.canonicalBases(ci.Inherit)
+		cp.MaybeInherit = ix.canonicalBases(ci.MaybeInherit)
 		return &cp
 	}
 	sort.Strings(keys)
@@ -442,6 +468,7 @@ func (ix *Index) Class(fq string) *ClassInfo {
 		keys = append([]string{fq}, keys...)
 		merged.DefSites = ci.DefSites
 		merged.Inherit = ix.canonicalBases(ci.Inherit)
+		merged.MaybeInherit = ix.canonicalBases(ci.MaybeInherit)
 	}
 	for _, key := range keys {
 		part := ix.classes[key]
@@ -457,7 +484,7 @@ func (ix *Index) Class(fq string) *ClassInfo {
 
 // hasFallbackBase reports whether any of ci's inherit edges is a fallback key.
 func (ix *Index) hasFallbackBase(ci *ClassInfo) bool {
-	for _, b := range ci.Inherit {
+	for _, b := range slices.Concat(ci.Inherit, ci.MaybeInherit) {
 		if _, _, ok := tcl.FallbackClass(b); ok {
 			return true
 		}
@@ -512,7 +539,8 @@ func (ix *Index) FileRefs(path string) []tcl.ContextRef {
 	return ix.fileRefs[path]
 }
 
-// Lookup returns all definition sites for a fully-qualified name (nil if none).
+// Lookup returns all definition sites for a fully-qualified name (nil if none),
+// the Joined ones included.
 // The returned slice is a copy; callers may retain it across Index mutations.
 func (ix *Index) Lookup(name string) []Location {
 	locs := ix.defsByName[name]
@@ -554,6 +582,7 @@ func (ix *Index) Namespace(ns string) (path []string, imports []string) {
 		return m.path, m.imports
 	}
 
+	var m nsMerged
 	files := make([]string, 0, len(ix.fileNS))
 	for f := range ix.fileNS {
 		files = append(files, f)
@@ -561,26 +590,46 @@ func (ix *Index) Namespace(ns string) (path []string, imports []string) {
 	sort.Strings(files)
 
 	seenP, seenI := map[string]bool{}, map[string]bool{}
+	seenMP, seenMI := map[string]bool{}, map[string]bool{}
+	merge := func(out *[]string, seen map[string]bool, names []string) {
+		for _, n := range names {
+			if !seen[n] {
+				seen[n] = true
+				*out = append(*out, n)
+			}
+		}
+	}
 	for _, f := range files {
 		info := ix.fileNS[f][ns]
 		if info == nil {
 			continue
 		}
-		for _, p := range info.Path {
-			if !seenP[p] {
-				seenP[p] = true
-				path = append(path, p)
-			}
-		}
-		for _, im := range info.Imports {
-			if !seenI[im] {
-				seenI[im] = true
-				imports = append(imports, im)
-			}
-		}
+		merge(&m.path, seenP, info.Path)
+		merge(&m.imports, seenI, info.Imports)
+		merge(&m.maybePath, seenMP, info.MaybePath)
+		merge(&m.maybeImports, seenMI, info.MaybeImports)
+		m.pathUnsure = m.pathUnsure || info.PathUnsure
 	}
-	ix.nsCache[ns] = nsMerged{path: path, imports: imports}
-	return path, imports
+	ix.nsCache[ns] = m
+	return m.path, m.imports
+}
+
+// NamespaceMaybe returns what the multi-word evals of any file may set for ns: the
+// path entries and imports they would add, and whether they may replace the path
+// (tcl.NamespaceInfo.PathUnsure). It shares Namespace's memo, so warming ns for one
+// before a parallel scan warms it for both.
+func (ix *Index) NamespaceMaybe(ns string) (path, imports []string, pathUnsure bool) {
+	ix.Namespace(ns)
+	m := ix.nsCache[ns]
+	return m.maybePath, m.maybeImports, m.pathUnsure
+}
+
+// NamespaceMaybeIn is NamespaceMaybe for the declarations in file alone.
+func (ix *Index) NamespaceMaybeIn(file, ns string) (path, imports []string, pathUnsure bool) {
+	if info := ix.fileNS[file][ns]; info != nil {
+		return info.MaybePath, info.MaybeImports, info.PathUnsure
+	}
+	return nil, nil, false
 }
 
 // NamespaceDeclsIn returns the command-search path and import source patterns declared
@@ -626,7 +675,7 @@ func splitFQName(fq string) (simple, container string) {
 	return simple, container
 }
 
-// AllSymbols returns a flattened slice of every indexed symbol: procs,
+// AllSymbols returns a flattened slice of every certain (not Joined) symbol: procs,
 // namespace vars, and classes (from defsByName), plus methods and ivars (from
 // the classes table). The result is sorted by (File, NameStart) for
 // deterministic output regardless of map-iteration order.
@@ -636,6 +685,9 @@ func (ix *Index) AllSymbols() []SymbolEntry {
 	// Procs, namespace vars, and classes from defsByName.
 	for _, locs := range ix.defsByName {
 		for _, loc := range locs {
+			if loc.Joined {
+				continue
+			}
 			switch loc.Kind {
 			case tcl.DefProc, tcl.DefNamespaceVar, tcl.DefClass:
 				simple, container := splitFQName(loc.Name)
@@ -655,6 +707,9 @@ func (ix *Index) AllSymbols() []SymbolEntry {
 	for classFQ, ci := range ix.classes {
 		for _, locs := range ci.Methods {
 			for _, loc := range locs {
+				if loc.Joined {
+					continue
+				}
 				out = append(out, SymbolEntry{
 					Name:      loc.Name, // already bare
 					Kind:      tcl.DefMethod,
@@ -667,6 +722,9 @@ func (ix *Index) AllSymbols() []SymbolEntry {
 		}
 		for _, locs := range ci.Ivars {
 			for _, loc := range locs {
+				if loc.Joined {
+					continue
+				}
 				out = append(out, SymbolEntry{
 					Name:      loc.Name, // already bare
 					Kind:      tcl.DefIvar,

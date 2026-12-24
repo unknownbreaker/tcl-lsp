@@ -147,6 +147,7 @@ func TestEveryEntryTranslates(t *testing.T) {
 			}
 		}
 		same("Defs", func(s string) any { return Defs(c.path, s) })
+		same("DefsJoined", func(s string) any { return DefsJoined(c.path, s) })
 		same("IndexUnit", func(s string) any { return IndexUnit(c.path, s) })
 		same("IndexUnitChecked", func(s string) any { fi, fs := IndexUnitChecked(c.path, s); return []any{fi, fs} })
 		same("Refs", func(s string) any { return Refs(c.path, s) })

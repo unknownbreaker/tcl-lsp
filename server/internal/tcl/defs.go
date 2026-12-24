@@ -41,11 +41,20 @@ type Definition struct {
 	// a class key (classRefKey, unknownClassKey; index.CanonicalClass resolves
 	// it), or "" when not inside a class body.
 	Class string
+	// Joined: the definition is written in a multi-word eval's braced word, which
+	// may be argument text, so Tcl may never make it (#151).
+	Joined bool
 }
 
 // FileDefs parses src and returns the definitions it declares, recursing into
-// namespace eval and proc bodies.
+// namespace eval and proc bodies. It leaves out the Joined ones.
 func FileDefs(src string) []Definition {
+	certain, _ := splitJoined(FileDefsJoined(src))
+	return certain
+}
+
+// FileDefsJoined is FileDefs with the Joined definitions kept, in source order.
+func FileDefsJoined(src string) []Definition {
 	var out []Definition
 	walkFile(src, collectors{defs: &out})
 	return promoteLinkedAssignments(out)
