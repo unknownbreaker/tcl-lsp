@@ -30,6 +30,8 @@ func TestReachingMultiWordUplevelBracedWordsNotAScope(t *testing.T) {
 		silentReachCase{"a fraction", "set x 0\nuplevel 1.5 {set x 1; puts $x}\n", "$x}"},
 		silentReachCase{"an unread eval in the word", "proc p {l s} {\n  set x 0\n  uplevel $l {set y 1;} {set x 1; eval $s}\n  puts $x\n}", "$x\n}"},
 		silentReachCase{"the same in an unknown body", "proc p {l s} {\n  set x 0\n  foo {uplevel $l {set y 1;} {set x 1; eval $s}}\n  puts $x\n}", "$x\n}"},
+		silentReachCase{"flags after the body, in a proc", "proc p {} { set x 0; uplevel 1 DECO proc g {} {set x 1; puts $x} -ttl 60 }", "$x}"},
+		silentReachCase{"flags after the body, at page level", "set x 0\nuplevel 1 DECO proc g {} {set x 1; puts $x} -ttl 60\n", "$x}"},
 		silentReachCase{"the word binds nothing after it", "proc p {} {\n  uplevel 1 list {set x 1}\n  puts $x\n}", "$x\n}"},
 		silentReachCase{"nor inside an unknown body", "proc p {} {\n  foo {uplevel 1 list {set x 1}}\n  puts $x\n}", "$x\n}"},
 	))
@@ -39,7 +41,7 @@ func TestReachingMultiWordUplevelBracedWordsNotAScope(t *testing.T) {
 // at run time.
 func TestReachingOneScriptUplevelKept(t *testing.T) {
 	var cases []reachCase
-	for _, l := range []string{"", "0 ", "00 ", "1 ", "#0 ", `\#0 `, `"#0" `, "{ 0} ", "{\\\n0} ", "0x1 ", "$l ", "[l] ", "{*}$l ", "{*}$l 1 ", "#$l ", "1$l "} {
+	for _, l := range []string{"", "0 ", "00 ", "1 ", "#0 ", `\#0 `, `"#0" `, "{ 0} ", "{\\\n0} ", "0x1 ", "$l ", "[l] ", "{*}$l ", "{*}$l 1 ", "#$l ", "1$l ", "08 ", "0d0 ", "-0 "} {
 		cases = append(cases, reachCase{l + "at page level", "set y 0; uplevel " + l + "{set x 1; puts $x}", "$x}", []int{1 + strings.Count(l, "\n")}})
 	}
 	runReachCases(t, append(cases,

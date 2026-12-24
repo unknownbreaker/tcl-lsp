@@ -39,8 +39,9 @@ a position checks that too (`TestUncertainPositionsAreNeverReported`).
 ## Definitions that may not exist
 
 A definition in a multi-word `eval`'s or `uplevel`'s braced word may be argument text
-(`joinsWords` in package `tcl`), so it is marked `Joined` and is never reported. The index keeps it: without it, a lookup would
-go on to another command, class or member, a wrong answer. `index.Lookup` and
+(`joinsWords` in package `tcl`), so it is marked `Joined` and is never
+reported. The index keeps it: without it, a lookup would go on to another command,
+class or member, a wrong answer. `index.Lookup` and
 `ClassInfo` therefore include `Joined` sites, and `NamespaceMaybe` and `MaybeInherit`
 list what such a word may set. A new caller stops at the first name with a site, and
 answers nothing when any site of it is `Joined` (`certain` in package `resolve`).

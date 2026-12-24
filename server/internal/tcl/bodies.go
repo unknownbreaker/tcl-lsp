@@ -225,7 +225,12 @@ func childBodies(c Command, base int, ns string, frame FrameKind, scope int, cla
 			bodyFrame = FrameOpaque
 		}
 		var out []bodyScope
-		for _, body := range scriptBodies(w) {
+		scripts := scriptBodies(w)
+		if _, _, body, ok := spelledProc(w); ok && (len(scripts) == 0 || scripts[0].Start != body.Start) {
+			// Joined words with more after the proc's BODY (`-ttl 60`, `{; cmd}`).
+			scripts = append([]Word{body}, scripts...)
+		}
+		for _, body := range scripts {
 			inner, innerBase := bracedInner(body, base)
 			out = append(out, bodyScope{Inner: inner, Base: innerBase, NS: ns, Frame: bodyFrame, Scope: scope, Class: class,
 				Wrapped: frame == FrameProc && !bodiesRunHere(c)})
@@ -329,12 +334,21 @@ func procBodyNS(name, ns string) string {
 // builtin (so `lappend x proc foo {} {}` is not misread). This covers single,
 // argument-taking, and stacked decorators, a qualified NAME, and trailing flags.
 //
-// An eval or uplevel may head it too. Its words join into one script (joinsWords),
-// which may define NAME (`uplevel #0 proc g {a} {b}` does; tclsh 8.6 and 9.0) or not
-// (`uplevel #0 DECO proc g {} {body}` runs `DECO proc g {} <body's text>`). So NAME
-// is Joined, and the braced word keeps the proc's scope and namespace, apart from the
-// scope around it, but is never read as its body (#140, #150).
+// It refuses an eval or uplevel that joins its words (joinsWords): `eval DECO proc g
+// {} {body}` runs `DECO proc g {} <body's text>`, so the braced word is never g's body
+// (#140, #150), though the script may define g (spelledProc).
 func decoratedProcDef(w []Word) (name, args, body Word, ok bool) {
+	if joinsWords(w) {
+		return
+	}
+	return spelledProc(w)
+}
+
+// spelledProc is decoratedProcDef with an eval's or uplevel's words let through. The
+// script they join may define NAME (`uplevel #0 proc g {a} {b}` does; tclsh 8.6 and
+// 9.0), and BODY's text may run in it, in the frame around it, or both: only what
+// comes before the first command end in BODY is ever the proc's.
+func spelledProc(w []Word) (name, args, body Word, ok bool) {
 	if len(w) < 5 || w[0].Kind != WordBare || listOrDataHeads[w[0].Text] {
 		return // need at least DECORATOR proc NAME ARGS BODY, head a decorator word
 	}

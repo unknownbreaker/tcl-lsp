@@ -1,6 +1,9 @@
 package tcl
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // This file is the single traversal that every per-file analysis shares. The
 // four File* entry points (FileDefs, FileRefs, FileNamespaces, FileClasses) used
@@ -57,6 +60,10 @@ type collectors struct {
 	// uplevel's, which may run in another frame.
 	joined      bool
 	joinedScope int
+	// nsUnsure says the commands may run in either of two namespaces: they are in
+	// the words of an eval or uplevel that spell a proc of another namespace
+	// (spelledProc), so only an absolute name has a certain meaning.
+	nsUnsure bool
 	// ends serves the whole walk, so script ends found while parsing a body are
 	// not found again for its references (scriptends.go). nil remembers nothing.
 	ends *scriptEnds
@@ -103,7 +110,7 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			if isCmd(w, "proc") && len(w) >= 4 && w[len(w)-1].Kind == WordBraced {
 				_, bodyBase := bracedInner(w[len(w)-1], base)
 				emitProcParams(w[2], base, ns, bodyBase, class, c.defs)
-			} else if _, args, body, ok := decoratedProcDef(w); ok && !joinsWords(w) {
+			} else if _, args, body, ok := decoratedProcDef(w); ok {
 				_, bodyBase := bracedInner(body, base)
 				emitProcParams(args, base, ns, bodyBase, class, c.defs)
 			} else if args, ok := methodArgs(w, frame); ok && len(bodies) > 0 {
@@ -120,6 +127,9 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			refs = refs[:0]
 			commandRefs(cmd, base, c.ends, &refs)
 			for _, r := range refs {
+				if c.nsUnsure && !strings.HasPrefix(r.Name, "::") && (r.Kind == RefCommand || strings.Contains(r.Name, "::")) {
+					continue
+				}
 				*c.refs = append(*c.refs, ContextRef{Ref: r, Namespace: ns, Frame: frame, Scope: scope, Class: class, Wrapped: wrapped, InClassNS: inClassNS,
 					JoinedLocal: c.joined && frame == FrameProc && scope != c.joinedScope})
 			}
@@ -179,6 +189,12 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			if c.defs != nil {
 				joinedFrom = len(*c.defs)
 			}
+			if name, _, body, ok := spelledProc(w); ok && procBodyNS(name.Text, ns) != ns {
+				bc.nsUnsure = true
+				if !c.joined { // once, so nested ones do not double the work each time
+					walkSpelledBody(body, base, procBodyNS(name.Text, ns), bc)
+				}
+			}
 		}
 		for _, b := range bodies {
 			// A body keeping the frame inherits wrapped. So does an unqualified proc
@@ -209,6 +225,18 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			*c.defs = append((*c.defs)[:joinedFrom], markJoined((*c.defs)[joinedFrom:])...)
 		}
 	}
+}
+
+// walkSpelledBody records what BODY of a spelledProc declares when it runs as the
+// proc's body, in the proc's namespace ns. The walk of the word itself, in the
+// namespace around it, collects everything else.
+func walkSpelledBody(body Word, base int, ns string, c collectors) {
+	only := collectors{defs: c.defs, ns: c.ns, classes: c.classes, maybeClasses: c.maybeClasses, joined: true, ends: c.ends}
+	if only.defs == nil && only.ns == nil && only.classes == nil {
+		return
+	}
+	inner, innerBase := bracedInner(body, base)
+	walkAll(parseWith(inner, c.ends), innerBase, ns, FrameProc, innerBase, "", false, false, only)
 }
 
 // markJoined returns the definitions of a multi-word eval's or uplevel's braced word marked

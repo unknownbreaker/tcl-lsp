@@ -114,13 +114,15 @@ ones, each rare. "Same on `main@26f8ab2`" means the fixes did not cause it.
   exists. The word may still run (`eval {set y 1;} {proc h {} {}}` does define `h`), and the server
   does not tell the two apart. The index keeps such definitions marked (`tcl.Definition.Joined`), and
   a command or member lookup that finds one under a name answers nothing, since another site or the
-  next candidate may be wrong. `$::x` still answers its other `set`s, which do write it. Only the
-  eval's trailing braced word is read, so a definition in an earlier word is not marked.
+  next candidate may be wrong. `$::x` still answers its other `set`s, which do write it. Only
+  the last braced word is read, and the one in a proc body's place (`proc g {a} {b}`), so a definition in
+  another word is not marked, after `uplevel` either (#204).
 - **Multi-word `uplevel`.** Since v0.15.6 its words follow the same rule, whatever its level (#150):
-  no braced word is a scope, and what one holds, or what the words spell (`uplevel #0 proc g {a} {b}`,
-  and the same after `eval`), is marked `Joined`. One script after a level is still read as a body,
-  and so is one after a level or expansion only known at run time (`uplevel $l {...}`,
-  `uplevel {*}$args {...}`), though `$l` may be a command name.
+  no braced word is a scope, and what the word read holds, or what the words spell
+  (`uplevel #0 proc g {a} {b}`, and the same after `eval`), is marked `Joined`. A relative call in the
+  words of such a proc of another namespace is silent, since it may run in either one. One script after
+  a level is still read as a body, and so is one after a level or expansion only known at run time
+  (`uplevel $l {...}`, `uplevel {*}$args {...}`), though `$l` may be a command name.
 - **Reaching, an `uplevel` with a substituted level.** `uplevel $l {set x 1}; puts $x` answers only
   the earlier `set x`, though `$l` may be `0` at run time and Tcl then sets `x` here. A level is read
   only when it is literal (since v0.6.40), as other dynamic call sites are out of reach.

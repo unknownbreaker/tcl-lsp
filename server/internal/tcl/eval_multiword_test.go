@@ -82,18 +82,15 @@ func TestReachingMultiWordEvalNeighboursKept(t *testing.T) {
 // proc g and no local in its braced word, while the brace still folds as the word
 // the walkers descend for calls (#140).
 func TestDefsMultiWordEvalDecoratorDefinesNoProc(t *testing.T) {
-	for _, c := range []struct {
-		src string
-	}{
-		{"eval DECO proc g {} {\n  set x 1\n}\n"},
-		{"::eval DECO proc g {} {\n  set x 1\n}\n"},
-		{"\"eval\" DECO proc g {} {\n  set x 1\n}\n"},
-		{"{eval} DECO proc g {} {\n  set x 1\n}\n"},
-		{"{*}eval DECO proc g {} {\n  set x 1\n}\n"},
-		{"proc p {} {\n  eval DECO proc g {a} {\n    set x 1\n  }\n}\n"},
-		{"namespace eval ns {\n  eval CACHE_PROC proc g {} {\n    set x 1\n  } -ttl 60\n}\n"},
+	for _, src := range []string{
+		"eval DECO proc g {} {\n  set x 1\n}\n",
+		"::eval DECO proc g {} {\n  set x 1\n}\n",
+		"\"eval\" DECO proc g {} {\n  set x 1\n}\n",
+		"{eval} DECO proc g {} {\n  set x 1\n}\n",
+		"{*}eval DECO proc g {} {\n  set x 1\n}\n",
+		"proc p {} {\n  eval DECO proc g {a} {\n    set x 1\n  }\n}\n",
+		"namespace eval ns {\n  eval CACHE_PROC proc g {} {\n    set x 1\n  } -ttl 60\n}\n",
 	} {
-		src := c.src
 		for _, d := range FileDefs(src) {
 			if d.Name == "::g" || d.Name == "::ns::g" || d.Name == "a" || (d.Name == "x" && d.Kind == DefLocal) {
 				t.Errorf("FileDefs(%q) has %+v, want no proc g and no local", src, d)

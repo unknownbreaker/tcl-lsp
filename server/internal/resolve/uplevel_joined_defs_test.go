@@ -35,9 +35,6 @@ func TestMultiWordUplevelThroughResolver(t *testing.T) {
 	}
 	runJoinedCases(t, []joinedCase{
 		{"eval proc hides a global one", [][2]string{g, {"a.tcl", "namespace eval ns {\n eval proc h {a} {b}\n @@h\n}\n"}}, "", nil},
-		{"call in a spelled proc of a namespace", [][2]string{g, {"a.tcl", "namespace eval A {}\nproc A::h {} {}\nuplevel #0 proc A::m {v} {@@h}\n"}}, "", []string{"a.tcl"}},
-		{"the same after eval", [][2]string{g, {"a.tcl", "namespace eval A {}\nproc A::h {} {}\neval proc A::m {v} {@@h}\n"}}, "", []string{"a.tcl"}},
-		{"call in a spelled global proc", [][2]string{g, {"a.tcl", "namespace eval A {\n proc h {} {}\n proc mk {} {uplevel #0 proc ::m {v} {@@h}}\n}\n"}}, "", []string{"g.tcl"}},
 		{"instance variable in a spelled proc", [][2]string{{"a.tcl", "itcl::class C {\n variable x\n method m {} {uplevel #0 DECO proc ::g {x} {puts $@@x}}\n}\n"}}, "", nil},
 		{"instance variable in the word", [][2]string{{"a.tcl", "itcl::class C {\n variable x\n method m {} {uplevel 1 {set y 1;} {puts $@@x}}\n}\n"}}, "", nil},
 		{"instance variable in a proc in the word", [][2]string{{"a.tcl", "itcl::class C {\n variable x\n method m {} {uplevel 1 list {proc g {} {puts $@@x}}}\n}\n"}}, "", nil},
@@ -50,10 +47,37 @@ func TestMultiWordUplevelThroughResolver(t *testing.T) {
 	})
 }
 
+// The words after `proc NAME ARGS` may run in NAME's namespace or in the one around
+// the command (`eval proc ::m {v} {set y 1; h}` runs h here, and `eval proc ::m {v}
+// {h}` in m; tclsh 8.6 and 9.0). A relative call in them is silent when the two
+// differ, and what they may define hides a later candidate in both.
+func TestSpelledProcBodyRunsInEitherNamespace(t *testing.T) {
+	g := [2]string{"g.tcl", "proc h {} {}\nitcl::class B {method h {} {}}\n"}
+	o := "proc ::o::h {} {}\n"
+	for _, head := range []string{"eval", "uplevel 0", "uplevel #0", "eval DECO", "uplevel 0 DECO"} {
+		runJoinedCases(t, []joinedCase{
+			{head + " call, another namespace", [][2]string{g, {"a.tcl", "namespace eval ns {\n proc h {} {}\n proc k {} {" + head + " proc ::m {v} {set y 1; @@h}}\n}\n"}}, "", nil},
+			{head + " call, a namespace's proc", [][2]string{g, {"a.tcl", o + head + " proc ::o::m {v} {@@h}\n"}}, "", nil},
+			{head + " nested call", [][2]string{g, {"a.tcl", o + head + " proc ::o::m {v} {if {1} {puts [@@h]}}\n"}}, "", nil},
+			{head + " absolute call", [][2]string{g, {"a.tcl", o + head + " proc ::o::m {v} {@@::h}\n"}}, "", []string{"g.tcl"}},
+			{head + " call, the same namespace", [][2]string{g, {"a.tcl", head + " proc m {v} {@@h}\n"}}, "", []string{"g.tcl"}},
+			{head + " call after the body", [][2]string{g, {"a.tcl", head + " proc m {a} {b} {; @@h}\n"}}, "", []string{"g.tcl"}},
+			{head + " proc for the namespace around it", [][2]string{g, {"a.tcl", "namespace eval ns {\n " + head + " proc ::o::m {a} {set y 1; proc h {} {}}\n @@h\n}\n"}}, "", nil},
+			{head + " proc for the proc's namespace", [][2]string{g, {"a.tcl", head + " proc ::o::m {a} {proc h {} {}}\nnamespace eval o {\n @@h\n}\n"}}, "", nil},
+			{head + " import for the namespace around it", [][2]string{g, {"a.tcl", o + "namespace eval ns {\n " + head + " proc ::q::m {a} {set y 1; namespace import ::o::h}\n @@h\n}\n"}}, "", nil},
+			{head + " import for the proc's namespace", [][2]string{g, {"a.tcl", o + head + " proc ::q::m {a} {namespace import ::o::h}\nnamespace eval q {\n @@h\n}\n"}}, "", nil},
+			{head + " proc after the body", [][2]string{g, {"a.tcl", "namespace eval ns {\n " + head + " proc m {a} {b} {; proc h {} {}}\n @@h\n}\n"}}, "", nil},
+			{head + " path after the body", [][2]string{g, {"a.tcl", o + "namespace eval ns {\n " + head + " proc m {a} {b} {; namespace path ::o}\n @@h\n}\n"}}, "", nil},
+			{head + " proc before flags", [][2]string{g, {"a.tcl", "namespace eval ns {\n " + head + " proc m {a} {; proc h {} {}} -ttl 60\n @@h\n}\n"}}, "", nil},
+			{head + " in a method", [][2]string{g, {"a.tcl", "itcl::class C {\n method h {} {}\n method m {} {" + head + " proc ::g {} {set y 1; @@h}}\n}\n"}}, "", nil},
+		})
+	}
+}
+
 // A $x in an uplevel's joined words may be another frame's, so it is never listed
 // with the x of the proc around it.
 func TestMultiWordUplevelReferencesOutsideTheWord(t *testing.T) {
-	for _, word := range []string{"#0 proc g {x} {puts $x}", "1 DECO proc g {x} {puts $x}", "1 list {puts $x}", "1 list {proc g {x} {puts $x}}"} {
+	for _, word := range []string{"#0 proc g {x} {puts $x}", "1 DECO proc g {x} {puts $x}", "1 DECO proc ::o::g {x} {puts $x} -ttl 60", "1 list {puts $x}", "1 list {proc g {x} {puts $x}}"} {
 		src := "proc p {x} {uplevel " + word + "; puts $x}"
 		ix := index.New()
 		ix.IndexFile("a.tcl", src)
