@@ -210,15 +210,16 @@ func (r *Resolver) methodOwnerSeen(classFQ, name string, seen map[string]bool) (
 	if locs := ci.Methods[name]; len(locs) > 0 {
 		return classFQ, certain(locs) != nil
 	}
-	// Walk bases depth-first; first match wins.
-	for _, base := range ci.Inherit {
-		if owner, sure = r.methodOwnerSeen(base, name, seen); owner != "" {
-			return owner, sure
-		}
-	}
+	// Walk bases depth-first; first match wins. The bases that may not be there go
+	// first: when they are, a later `inherit` fails, and a match makes it unsure.
 	for _, base := range ci.MaybeInherit {
 		if owner, _ = r.methodOwnerSeen(base, name, seen); owner != "" {
 			return owner, false
+		}
+	}
+	for _, base := range ci.Inherit {
+		if owner, sure = r.methodOwnerSeen(base, name, seen); owner != "" {
+			return owner, sure
 		}
 	}
 	return "", true
@@ -280,15 +281,15 @@ func (r *Resolver) ivarInClassSeen(classFQ, name string, seen map[string]bool) (
 	if locs := ci.Ivars[name]; len(locs) > 0 {
 		return certain(locs), true
 	}
-	// Walk bases depth-first; first match wins.
-	for _, base := range ci.Inherit {
-		if locs, found := r.ivarInClassSeen(base, name, seen); found {
-			return locs, true
-		}
-	}
+	// Walk bases depth-first, as methodOwnerSeen does; first match wins.
 	for _, base := range ci.MaybeInherit {
 		if _, found := r.ivarInClassSeen(base, name, seen); found {
 			return nil, true
+		}
+	}
+	for _, base := range ci.Inherit {
+		if locs, found := r.ivarInClassSeen(base, name, seen); found {
+			return locs, true
 		}
 	}
 	return nil, false
@@ -490,9 +491,9 @@ const itclParserNS = "::itcl::parser"
 // a template, a page-local namespace takes only that page's path and imports.
 //
 // A multi-word eval's braced word may add to the path or imports of ns, or replace
-// its path. The candidates then include what it may add, and sure is false when the
-// first one defined is not the first of those that hold whether or not the word
-// runs, which leave out the path when the word may replace it.
+// its path. sure is then false when the first command defined is not the same
+// whether or not the word runs. What the word may add is tried ahead of the rest,
+// since a plain import after it fails when the name is taken (tclsh 8.6 and 9.0).
 func (r *Resolver) commandCandidates(name, ns, file string) (cands []string, sure bool) {
 	if strings.HasPrefix(name, "::") {
 		return []string{name}, true
@@ -503,12 +504,11 @@ func (r *Resolver) commandCandidates(name, ns, file string) (cands []string, sur
 	if len(maybeImports) == 0 && !pathUnsure {
 		return cands, true
 	}
-	held := cands
 	if pathUnsure {
-		held = candidatesIn(name, ns, nil, imports)
+		cands = candidatesIn(name, ns, nil, imports)
 	}
-	cands = candidatesIn(name, ns, slices.Concat(path, maybePath), slices.Concat(imports, maybeImports))
-	return cands, r.firstDefined(cands, file) == r.firstDefined(held, file)
+	all := candidatesIn(name, ns, slices.Concat(maybePath, path), slices.Concat(maybeImports, imports))
+	return cands, r.firstDefined(all, file) == r.firstDefined(cands, file)
 }
 
 // candidatesIn is commandCandidates for a relative name, given the path and imports

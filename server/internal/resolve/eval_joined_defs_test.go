@@ -123,7 +123,16 @@ func TestMultiWordEvalWordHidesLaterClassesAndPaths(t *testing.T) {
 		{"inherit added in the class body", one("itcl::class D {\n eval {set y 1;} {inherit B}\n method go {} {@@m}\n}\n"), "", nil},
 		{"$this through an added inherit", one("itcl::class D {\n eval {set y 1;} {inherit B}\n method go {} {$this @@m}\n}\n"), "", nil},
 		{"variable through an added inherit", one("itcl::class D {\n eval {set y 1;} {inherit B}\n method go {} {return $@@v}\n}\n"), "", nil},
-		{"certain base before an added one", one("itcl::class D {\n inherit B\n eval list {inherit A}\n method go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
+		{"base added before a later inherit", one("itcl::class A {method m {} {}}\nitcl::class D {\n eval {set y 1;} {inherit A}\n catch {inherit B}\n inherit B\n method go {} {@@m}\n}\n"), "", nil},
+		{"variable of a base added before a later inherit", one("itcl::class A {protected variable v a}\nitcl::class D {\n eval {set y 1;} {inherit A}\n inherit B\n method go {} {return $@@v}\n}\n"), "", nil},
+		{"added base without the method", one("itcl::class A {}\nitcl::class D {\n eval list {inherit A}\n inherit B\n method go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
+		{"variable of an added base two classes up", one("itcl::class A {protected variable v a}\nitcl::class D {eval {set y 1;} {inherit A}}\nitcl::class E {inherit D B; method go {} {return $@@v}}\n"), "", nil},
+		{"base added in a class in a namespace", one("namespace eval ns {itcl::class D {eval {set y 1;} {inherit B}; method q {}; method go {} {@@m}}\nitcl::body D::q {} {}}\n"), "", nil},
+		{"import before a later one", one("proc ::a::n {} {}\nproc ::b::n {} {}\nnamespace eval app {\n eval {set y 1;} {namespace import ::a::n}\n catch {namespace import ::b::n}\n proc c {} {@@n}\n}\n"), "", nil},
+		{"forced import over an earlier one", one("proc ::a::n {} {}\nproc ::b::n {} {}\nnamespace eval app {\n namespace import ::b::n\n eval {set y 1;} {namespace import -force ::a::n}\n proc c {} {@@n}\n}\n"), "", nil},
+		{"import, another file declares the namespace", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nnamespace eval app {eval x {namespace import ::lib::n}\n@@n }\n"}, {"z.tcl", "namespace eval app {namespace export q}\n"}}, "", nil},
+		{"the same page's import", [][2]string{g, {"l.tcl", "proc ::lib::n {} {}\n"}, {"q.rvt", "<? eval x {namespace import ::lib::n}\n@@n ?>"}}, "", nil},
+		{"wrapper in a method, global path unsure", [][2]string{{"a.tcl", "proc ::P::n {} {}\nnamespace path ::P\neval {set y 1;} {namespace path {}}\nnamespace eval K {namespace path ::P}\nitcl::class K {method go {} {after 0 {@@n}}}\n"}}, "", nil},
 		{"unrelated method in the word", one("itcl::class D {\n inherit B\n eval list {method k {} {}}\n method go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
 		{"itcl::body outside the word", one("eval {set y 1;} {itcl::class K {method n {} {}; method q {}}}\nitcl::body K::q {} {@@n}\n"), "", nil},
 		{"method body replaced in the word", one("itcl::class D {\n method m {}\n method go {} {@@m}\n}\nitcl::body D::m {} {}\neval {set y 1;} {itcl::body D::m {} {}}\n"), "", nil},
@@ -170,12 +179,64 @@ func TestMultiWordEvalRedefinitionKeepsDeclaration(t *testing.T) {
 	}
 }
 
+// A `global` link to a variable only the word sets answers the link itself, a real
+// binding, never the word's set.
+func TestMultiWordEvalSetIsNoLinkOrigin(t *testing.T) {
+	src := "eval foo {set ::a 1}\nproc c {} {global a; puts $a}\n"
+	ix := index.New()
+	ix.IndexFile("a.tcl", src)
+	locs := New(ix).Definition("a.tcl", src, strings.LastIndex(src, "$a")+1)
+	if link := strings.Index(src, "global a") + len("global "); len(locs) != 1 || locs[0].NameStart != link {
+		t.Errorf("Definition at $a = %v, want the global link at %d", locs, link)
+	}
+}
+
+// A call to a method that only the word adds binds to no symbol, so it has no
+// references, and its symbols stay out of the list.
+func TestMultiWordEvalMemberHasNoReferences(t *testing.T) {
+	src := "itcl::class D {\n eval {set y 1;} {method m {} {}; variable v 1}\n method go {} {m }\n}\n"
+	ix := index.New()
+	ix.IndexFile("a.tcl", src)
+	if refs := New(ix).References("a.tcl", src, strings.LastIndex(src, "m }")); len(refs) != 0 {
+		t.Errorf("References = %v, want none", refs)
+	}
+	if syms := ix.AllSymbols(); len(syms) != 2 {
+		t.Errorf("AllSymbols = %+v, want D and go only", syms)
+	}
+}
+
+// A builtin the word may redefine counts as redefined, so no Check fires on it.
+func TestMultiWordEvalMayRedefineABuiltin(t *testing.T) {
+	for _, src := range []string{
+		"eval {set y 1;} {proc puts {} {}}", "eval {set y 1;} {itcl::class puts {}}",
+		"itcl::class K {eval {set y 1;} {method puts {} {}}}", "eval {set y 1;} {itcl::body K::puts {} {}}",
+	} {
+		ix := index.New()
+		ix.IndexFile("a.tcl", src)
+		if !ix.DefinesCommand("puts") {
+			t.Errorf("DefinesCommand(puts) is false after %q", src)
+		}
+	}
+}
+
 // Re-indexing a file without the eval takes its uncertainty away.
 func TestMultiWordEvalUncertaintyEndsWithTheFile(t *testing.T) {
 	ix := index.New()
 	ix.IndexFile("g.tcl", "proc h {} {}\n")
 	use := "namespace eval ns {\n h\n}\n"
 	ix.IndexFile("use.tcl", use)
+	d := "itcl::class D {method go {} {m }}\n"
+	ix.IndexFile("m.tcl", "proc m {} {}\nitcl::class B {method m {} {}}\n"+d)
+	askInherit := func() int { return len(New(ix).Definition("d.tcl", d, strings.Index(d, "m }"))) }
+	ix.IndexFile("d.tcl", d)
+	ix.IndexFile("e.tcl", "itcl::class D {eval {set y 1;} {inherit B}}\n")
+	if n := askInherit(); n != 0 {
+		t.Errorf("inherit: %d answers while the eval may run it, want 0", n)
+	}
+	ix.RemoveFile("e.tcl")
+	if n := askInherit(); n != 1 {
+		t.Errorf("inherit: %d answers once it is gone, want 1", n)
+	}
 	ask := func() int { return len(New(ix).Definition("use.tcl", use, strings.Index(use, "h\n"))) }
 	ix.IndexFile("b.tcl", "proc ::b::h {} {}\n")
 	for _, word := range []string{"proc h {} {}", "namespace import ::b::*", "namespace path ::b"} {
