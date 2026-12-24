@@ -269,8 +269,11 @@ func TestOpaqueFrameEvalAndUplevelRulings(t *testing.T) {
 		{"if {1} { uplevel {set x 1} }", "::x", 0},
 		{"with { eval {set x 1} }", "::x", 0}, // pass-through inside an unknown body stays unknown
 		{"eval { eval foo {set x 1} }", "::x", 0},
-		// An absolute binding still defines through either.
-		{"eval foo {set ::x 1}", "::x", 1},
+		// An absolute binding still defines through a wrapper, but not in a multi-word
+		// eval's word: foo gets `set ::x 1` as arguments, and tclsh 8.6 and 9.0 leave
+		// ::x unset (#151).
+		{"eval foo {set ::x 1}", "::x", 0},
+		{"eval list {namespace eval q {variable v}}", "::q::v", 0},
 		{"uplevel {set ::x 1}", "::x", 1},
 	}
 	for _, c := range cases {

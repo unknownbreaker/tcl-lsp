@@ -1,7 +1,7 @@
 package tcl
 
 import (
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -114,29 +114,65 @@ func TestDefsMultiWordEvalDecoratorDefinesNoProc(t *testing.T) {
 	}
 }
 
-// A binding in a multi-word eval's braced word is no local of the enclosing proc:
-// the word may be argument text in the joined script (#140). A proc's own scope in
-// the word keeps its locals. A namespace variable keeps the wrapper ruling, a known
-// wrong answer here (docs/BACKLOG.md), so the test leaves `set ::n 1` unasserted.
-func TestDefsMultiWordEvalWordBindsNoLocal(t *testing.T) {
-	src := "proc p {} {\n  set x 0\n  eval list {set x 1; global gl; upvar 1 u v; proc h {a} {set b 1}; set ::n 1}\n}\n"
-	pScope := strings.Index(src, "{\n") + 1
-	word := strings.Index(src, "eval list")
-	want := map[string]bool{"x@" + strconv.Itoa(strings.Index(src, "x 0")): true, "a": true, "b": true, "::p": true, "::h": true}
-	got := map[string]bool{}
-	for _, d := range FileDefs(src) {
-		key := d.Name
-		if d.Name == "x" {
-			key += "@" + strconv.Itoa(d.NameStart)
+// Nothing in a multi-word eval's braced word is indexed: `eval list {proc h {} {}}`
+// runs `list proc h {} {}`, so no definition of any kind, inherit edge or namespace
+// declaration in the word is certain (tclsh 8.6 and 9.0; #140, #151). What it may
+// create is kept as MaybeCommands and an Uncertain namespace.
+func TestMultiWordEvalWordIndexesNothing(t *testing.T) {
+	word := "{set x 1; global gl; upvar 1 u v; proc h {a} {set b 1; global g2; set g2 1}; set ::n 1; " +
+		"array set ::arr {}; DECO proc d {} {}; namespace eval q {variable w; namespace path ::p; proc i {} {}}; " +
+		"itcl::class K {inherit B; variable iv; method m {} {}}; itcl::body ::J::k {} {}}"
+	for _, h := range []string{"eval list", "eval foo", "::eval foo", "{*}eval foo", "eval {set y 1;}"} {
+		for _, wrap := range [][2]string{{"", "\n"}, {"proc p {} {\n", "\n}\n"}, {"namespace eval ::ns {\n", "\n}\n"}, {"if {1} {\n", "\n}\n"}} {
+			src := wrap[0] + h + " " + word + wrap[1]
+			fi := FileAll(src)
+			for _, d := range fi.Defs {
+				if d.Name != "::p" {
+					t.Errorf("FileAll(%q) defines %+v, want nothing from the word", src, d)
+				}
+			}
+			if len(fi.Classes) != 0 {
+				t.Errorf("FileAll(%q).Classes = %v, want none", src, fi.Classes)
+			}
+			ns := "::"
+			if strings.HasPrefix(wrap[0], "namespace") {
+				ns = "::ns"
+			}
+			for _, name := range []string{"h", "d", "q::i", "K"} {
+				if !slices.Contains(fi.MaybeCommands, qualifyName(name, ns)) {
+					t.Errorf("FileAll(%q).MaybeCommands = %v, missing %s", src, fi.MaybeCommands, name)
+				}
+			}
+			if q := fi.Namespaces[qualifyName("q", ns)]; q == nil || !q.Uncertain || len(q.Path) != 0 {
+				t.Errorf("FileAll(%q).Namespaces q = %+v, want uncertain with no path", src, q)
+			}
 		}
-		if (d.Kind == DefLocal || d.Kind == DefGlobalLink) && d.Scope == pScope && d.NameStart > word {
-			t.Errorf("FileDefs has %+v, a local of p bound in the eval's word", d)
-		}
-		got[key] = true
 	}
-	for k := range want {
-		if !got[k] {
-			t.Errorf("FileDefs is missing %s: %v", k, FileDefs(src))
+}
+
+// One-word eval runs its braced script here, so everything in it is still indexed.
+func TestOneWordEvalStillIndexes(t *testing.T) {
+	fi := FileAll("eval {proc h {} {}; set ::x 1; namespace eval q {variable v; namespace path ::p}}")
+	for _, name := range []string{"::h", "::x", "::q::v"} {
+		if len(defsNamed(fi.Defs, name)) != 1 {
+			t.Errorf("one-word eval defines %d %s, want 1: %+v", len(defsNamed(fi.Defs, name)), name, fi.Defs)
 		}
 	}
+	if q := fi.Namespaces["::q"]; q == nil || q.Uncertain || len(q.Path) != 1 {
+		t.Errorf("::q = %+v, want its path and no uncertainty", q)
+	}
+	if len(fi.MaybeCommands) != 0 {
+		t.Errorf("MaybeCommands = %v, want none", fi.MaybeCommands)
+	}
+}
+
+// A use in the body of a proc written inside the word is silent: the proc may never
+// exist (#151).
+func TestReachingInAProcInAMultiWordEvalWordSilent(t *testing.T) {
+	runSilentReachCases(t, []silentReachCase{
+		{"page level", "eval list {proc h {} {set x 1; puts $x}}\n", "$x}"},
+		{"parameter", "eval foo {proc h {x} {puts $x}}\n", "$x}"},
+		{"in a proc", "proc p {} {\n  set x 0\n  eval list {proc h {} {set x 1; puts $x}}\n}\n", "$x}"},
+		{"in an if", "eval list {proc h {} {if {1} {set x 1; puts $x}}}\n", "$x}"},
+	})
 }

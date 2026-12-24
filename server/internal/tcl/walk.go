@@ -17,8 +17,9 @@ type FileIndex struct {
 	Refs       []ContextRef
 	Namespaces map[string]*NamespaceInfo
 	Classes    map[string][]string
-	// MaybeCommands names the commands a proc or class defined in an
-	// `itcl::body` with a fallback class key may create (fallbackNestedNames).
+	// MaybeCommands names the commands the file may create where no definition is
+	// certain: by a proc or class in an `itcl::body` with a fallback class key
+	// (fallbackNestedNames), or in a multi-word eval's braced word (joinedNames).
 	MaybeCommands []string
 	// Created holds the last name segments of the commands the file may create,
 	// redefine or rename away (createdNames), in any body, run or not.
@@ -43,6 +44,10 @@ type collectors struct {
 	// created collects the tails of the command names commands may create
 	// (createdNames), in every body, run or not.
 	created *[]string
+	// joined says the commands are inside a multi-word eval's braced word
+	// (joinsWords), and joinedScope is the scope that eval sits in.
+	joined      bool
+	joinedScope int
 	// ends serves the whole walk, so script ends found while parsing a body are
 	// not found again for its references (scriptends.go). nil remembers nothing.
 	ends *scriptEnds
@@ -103,7 +108,8 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			refs = refs[:0]
 			commandRefs(cmd, base, c.ends, &refs)
 			for _, r := range refs {
-				*c.refs = append(*c.refs, ContextRef{Ref: r, Namespace: ns, Frame: frame, Scope: scope, Class: class, Wrapped: wrapped, InClassNS: inClassNS})
+				*c.refs = append(*c.refs, ContextRef{Ref: r, Namespace: ns, Frame: frame, Scope: scope, Class: class, Wrapped: wrapped, InClassNS: inClassNS,
+					JoinedLocal: c.joined && frame == FrameProc && scope != c.joinedScope})
 			}
 		}
 
@@ -125,10 +131,12 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 		}
 
 		// An itcl::class body's class is the name its definition takes. When that
-		// is not certain (a wrapper's body in a method), its body is wrapped and
-		// keyed by unknownClassKey, so no name lookup or `inherit` reaches it.
+		// is not certain (a wrapper's body in a method, or a multi-word eval's word,
+		// whose class is not indexed), its body is wrapped and keyed by
+		// unknownClassKey, so no name lookup or `inherit` reaches it.
 		if isItclClassCmd(w) && len(bodies) > 0 {
 			name, ok := nestedDefName(w[1].Text, ns, frame, class, wrapped, inClassNS)
+			ok = ok && !c.joined
 			for i := range bodies {
 				if bodies[i].Frame != FrameClass {
 					continue
@@ -143,13 +151,25 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 		}
 
 		// An eval the analysis does not read joins its words into one script, so a
-		// binding in one of its braced words may be argument text (`eval list {set x
-		// 1}` runs `list set x 1`). Reaching never enters the word (#140), so the
-		// index binds no local of this scope there either; a proc's own scope in the
-		// word keeps its locals. Namespace variables keep today's wrapper ruling.
-		joinedFrom := -1
-		if c.defs != nil && joinsWords(cmd, frame) {
-			joinedFrom = len(*c.defs)
+		// command in one of its braced words may be argument text (`eval list {proc h
+		// {} {}}` runs `list proc h {} {}`). Nothing in the word is indexed: no
+		// definition of any kind, inherit edge or namespace declaration (#151). It may
+		// run all the same (`eval {set y 1;} {proc h {} {}}`), so the commands it may
+		// create and the namespaces it may set up are noted, and a call that would
+		// look past one of them answers nothing.
+		joins := joinsWords(cmd, frame)
+		joinedFrom := 0
+		if joins {
+			if !c.joined {
+				bc.joined, bc.joinedScope = true, scope
+			}
+			bc.classes = nil
+			if c.defs != nil {
+				joinedFrom = len(*c.defs)
+			}
+			if c.ns != nil {
+				bc.ns = map[string]*NamespaceInfo{}
+			}
 		}
 		for _, b := range bodies {
 			// A body keeping the frame inherits wrapped. So does an unqualified proc
@@ -176,23 +196,37 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 				bc.visit.Leave()
 			}
 		}
-		if joinedFrom >= 0 {
-			*c.defs = append((*c.defs)[:joinedFrom], dropLocals((*c.defs)[joinedFrom:], scope)...)
+		if joins && c.defs != nil {
+			if c.maybe != nil {
+				*c.maybe = append(*c.maybe, joinedNames((*c.defs)[joinedFrom:])...)
+			}
+			*c.defs = (*c.defs)[:joinedFrom]
+		}
+		if joins && c.ns != nil {
+			markUncertain(c.ns, bc.ns)
 		}
 	}
 }
 
-// dropLocals returns defs without the local bindings (DefLocal, DefGlobalLink)
-// made in scope.
-func dropLocals(defs []Definition, scope int) []Definition {
-	var kept []Definition
+// joinedNames returns the commands the definitions dropped from a multi-word
+// eval's braced word would create: its procs and classes, and its methods as
+// commands of their class. A class whose namespace is unknown gives none, since
+// only an absolute name answers in its bodies.
+func joinedNames(defs []Definition) []string {
+	var out []string
 	for _, d := range defs {
-		if (d.Kind == DefLocal || d.Kind == DefGlobalLink) && d.Scope == scope {
-			continue
+		switch d.Kind {
+		case DefProc, DefClass:
+			out = append(out, d.Name)
+		case DefMethod:
+			if local, global, ok := FallbackClass(d.Class); ok {
+				out = append(out, qualifyName(d.Name, local), qualifyName(d.Name, global))
+			} else if d.Class != "" && !IsUnknownClass(d.Class) {
+				out = append(out, qualifyName(d.Name, d.Class))
+			}
 		}
-		kept = append(kept, d)
 	}
-	return kept
+	return out
 }
 
 // FileAll parses src once and returns every per-file analysis together. It is

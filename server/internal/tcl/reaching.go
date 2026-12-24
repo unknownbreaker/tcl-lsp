@@ -71,8 +71,8 @@ func (a *analyzer) skippedAboveUse() []Definition {
 // FrameOpaque).
 //
 // The braced words of an eval the analysis does not read (joinsWords) are part of
-// its joined script, so they are never a scope, and neither is any body in them
-// short of a proc's (#140). inEvalWord says cmds are inside one. When the use is
+// its joined script, so they are never a scope, and neither is any body in them, a
+// proc's included (#140, #151). inEvalWord says cmds are inside one. When the use is
 // too, found and useInEvalWord are both true and there is no scope to analyze.
 func enclosingProcOrScope(cmds []Command, base int, ns string, frame FrameKind, scope, useOff int, inEvalWord bool) (inner string, innerBase int, argsWord Word, argsBase int, scopeNS string, frameKind FrameKind, found, useInEvalWord bool) {
 	for _, c := range cmds {
@@ -82,12 +82,11 @@ func enclosingProcOrScope(cmds []Command, base int, ns string, frame FrameKind, 
 				continue
 			}
 			procScope := b.Frame == FrameProc && b.Scope == b.Base
-			bodyJoined := cmdJoined && !procScope
 			// Try to find a deeper (more nested) scope first.
-			if in2, base2, aw2, ab2, ns2, fk2, ok2, j2 := enclosingProcOrScope(Parse(b.Inner), b.Base, b.NS, b.Frame, b.Scope, useOff, bodyJoined); ok2 {
+			if in2, base2, aw2, ab2, ns2, fk2, ok2, j2 := enclosingProcOrScope(Parse(b.Inner), b.Base, b.NS, b.Frame, b.Scope, useOff, cmdJoined); ok2 {
 				return in2, base2, aw2, ab2, ns2, fk2, true, j2
 			}
-			if bodyJoined {
+			if cmdJoined {
 				return "", 0, Word{}, 0, "::", FrameNamespace, true, true
 			}
 			// This body is the innermost one containing useOff. Accept it if it's
@@ -500,7 +499,8 @@ func unreadEval(c Command, frame FrameKind) bool {
 
 // joinsWords reports whether c is an eval whose braced words are part of a script
 // the analysis does not read (unreadEval), so none of them is a body of its own:
-// reaching never takes one as a scope, and the index binds no local in one (#140).
+// reaching never takes one as a scope, and the index defines nothing in one (#140,
+// #151).
 func joinsWords(c Command, frame FrameKind) bool {
 	return isCmd(c.Words, "eval") && unreadEval(c, frame)
 }

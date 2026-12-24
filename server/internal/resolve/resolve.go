@@ -50,7 +50,9 @@ func (r *Resolver) localAt(file, src string, offset int) (name string, scope int
 		// A QUALIFIED $var in a proc body ($::gvar, $app::x) is never a
 		// proc-local in TCL -- it names the namespace variable directly -- so it
 		// must fall through to workspace resolution, not be claimed as a local.
-		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc &&
+		// One in a proc written inside a multi-word eval's braced word names nothing
+		// certain (ref.JoinedLocal).
+		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc && !ref.JoinedLocal &&
 			offset >= ref.Ref.Start && offset < ref.Ref.End &&
 			!strings.Contains(ref.Ref.Name, "::") {
 			return ref.Ref.Name, ref.Scope, ref.Ref.Element, true
@@ -376,14 +378,14 @@ func (r *Resolver) commandRefCandidates(ref *tcl.ContextRef, file string) []stri
 	ns := r.commandNamespace(ref)
 	cands := r.commandCandidates(ref.Ref.Name, ns, file)
 	if r.ix.HasMaybeCommands() {
-		// A proc an `itcl::body` with a fallback class key defines may be the
-		// command a candidate names (index.MaybeCommand): reaching one before a
-		// definition answers nothing.
+		// A proc an `itcl::body` with a fallback class key or a multi-word eval's
+		// braced word defines may be the command a candidate names
+		// (index.MaybeCommand): reaching one before a definition answers nothing.
 		for _, name := range cands {
 			if len(r.lookupSide(name, file, sideCommand)) > 0 {
 				break
 			}
-			if r.ix.MaybeCommand(name) {
+			if r.maybeCommand(name, file) {
 				return nil
 			}
 		}
@@ -393,6 +395,15 @@ func (r *Resolver) commandRefCandidates(ref *tcl.ContextRef, file string) []stri
 		return nil
 	}
 	return cands
+}
+
+// maybeCommand is index.MaybeCommand, with lookupScoped's page-local scoping: a
+// page's ::request command says nothing about another page's.
+func (r *Resolver) maybeCommand(name, file string) bool {
+	if pageLocalName(file, name) {
+		return r.ix.MaybeCommandIn(file, name)
+	}
+	return r.ix.MaybeCommand(name)
 }
 
 // firstDefined returns the first of cands with a command definition, or "".
@@ -436,13 +447,18 @@ const itclParserNS = "::itcl::parser"
 // the same order without imports, which bring in commands, not namespaces
 // (research/08, miss 1; tclsh 8.6 and 9.0 agree). file is the calling document: in
 // a template, a page-local namespace takes only that page's path and imports.
+// When a multi-word eval's braced word may set the path or imports of ns, only its
+// own command is certain to be found first, so the other candidates are left out.
 func (r *Resolver) commandCandidates(name, ns, file string) []string {
 	if strings.HasPrefix(name, "::") {
 		return []string{name}
 	}
 	cands := []string{qualify(name, ns)} // current namespace
 
-	path, imports := r.namespaceDecls(ns, file)
+	path, imports, uncertain := r.namespaceDecls(ns, file)
+	if uncertain {
+		return cands
+	}
 	if isQualified(name) {
 		imports = nil
 	}
@@ -475,12 +491,15 @@ func (r *Resolver) commandCandidates(name, ns, file string) []string {
 // to command lookup in ns from file. The per-request namespace is recreated for each
 // page, so a template's ::request (or a child of it) sees only that page's own
 // declarations, the way lookupScoped scopes page-local definitions. Everywhere else
-// the declarations merge across the workspace.
-func (r *Resolver) namespaceDecls(ns, file string) (path, imports []string) {
+// the declarations merge across the workspace. uncertain says other declarations
+// may apply too (tcl.NamespaceInfo.Uncertain).
+func (r *Resolver) namespaceDecls(ns, file string) (path, imports []string, uncertain bool) {
 	if pageLocalNS(file, ns) {
-		return r.ix.NamespaceDeclsIn(file, ns)
+		path, imports = r.ix.NamespaceDeclsIn(file, ns)
+		return path, imports, r.ix.NamespaceUncertainIn(file, ns)
 	}
-	return r.ix.Namespace(ns)
+	path, imports = r.ix.Namespace(ns)
+	return path, imports, r.ix.NamespaceUncertain(ns)
 }
 
 // pageLocalNS reports whether namespace ns, seen from file, is page-local: file is

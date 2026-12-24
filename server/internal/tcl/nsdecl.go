@@ -9,6 +9,19 @@ type NamespaceInfo struct {
 	Path    []string
 	Exports []string
 	Imports []string
+	// Uncertain says a multi-word eval's braced word may set this namespace's path
+	// or imports: what it would set is not listed here (#151).
+	Uncertain bool
+}
+
+// markUncertain marks in m each namespace whose path or imports joined, the
+// declarations of a multi-word eval's braced word, may set.
+func markUncertain(m, joined map[string]*NamespaceInfo) {
+	for ns, info := range joined {
+		if info.Uncertain || len(info.Path) > 0 || len(info.Imports) > 0 {
+			ensureNS(m, ns).Uncertain = true
+		}
+	}
 }
 
 // FileNamespaces parses src and returns per-namespace declarations, keyed by the

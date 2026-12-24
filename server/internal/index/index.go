@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -55,8 +56,8 @@ type Index struct {
 	// that may name it, as their local or global candidate, so Class can merge
 	// the members an `itcl::body` recorded under such a key.
 	fallbacks map[string]map[string]bool
-	// maybeCmds counts, per FQ command name, the files whose fallback bodies may
-	// define it (tcl.FileIndex.MaybeCommands); fileMaybe lists each file's names.
+	// maybeCmds counts, per FQ command name, the files that may define it without
+	// certainty (tcl.FileIndex.MaybeCommands); fileMaybe lists each file's names.
 	maybeCmds map[string]int
 	fileMaybe map[string][]string
 	// cmdTails counts, per last name segment, the files that define or may
@@ -70,8 +71,9 @@ type Index struct {
 // so Namespace need not rescan every file on each call (it is queried once per
 // unqualified command reference during a references scan — O(refs) calls).
 type nsMerged struct {
-	path    []string
-	imports []string
+	path      []string
+	imports   []string
+	uncertain bool // some file's tcl.NamespaceInfo is Uncertain
 }
 
 // New returns an empty Index.
@@ -484,20 +486,28 @@ func (ix *Index) canonicalBases(bases []string) []string {
 // relative class name outside the global namespace (`itcl::body G::run` or
 // `inherit G` in ::ns), names ::ns::G when that class is declared, else ::G when
 // that one is, else ::ns::G, as Itcl looks it up (tclsh 8.6 and 9.0, Itcl 4.3;
-// research/experiments/08_itcl_class_fallback.tcl). Any other key is returned
-// unchanged.
+// research/experiments/08_itcl_class_fallback.tcl). A class the workspace may
+// create without certainty (MaybeCommand) counts as declared, so the key never
+// passes over it to another class. Any other key is returned unchanged.
 func (ix *Index) CanonicalClass(key string) string {
 	return tcl.CanonicalClass(key, func(c string) bool {
 		ci := ix.classes[c]
-		return ci != nil && len(ci.DefSites) > 0
+		return ci != nil && len(ci.DefSites) > 0 || ix.maybeCmds[c] > 0
 	})
 }
 
-// MaybeCommand reports whether a proc or class defined in an `itcl::body` whose
-// class is a fallback key may create the command fq: the parser cannot tell
-// which class namespace it lands in, so it defines nothing there.
+// MaybeCommand reports whether the workspace may create the command fq without
+// certainty (tcl.FileIndex.MaybeCommands): by a proc or class in an `itcl::body`
+// whose class is a fallback key, where the parser cannot tell which class
+// namespace it lands in, or in a multi-word eval's braced word, which may be
+// argument text. Neither defines anything in the index.
 func (ix *Index) MaybeCommand(fq string) bool {
 	return ix.maybeCmds[fq] > 0
+}
+
+// MaybeCommandIn is MaybeCommand for the commands file alone may create.
+func (ix *Index) MaybeCommandIn(file, fq string) bool {
+	return slices.Contains(ix.fileMaybe[file], fq)
 }
 
 // HasMaybeCommands reports whether any MaybeCommand is true.
@@ -560,12 +570,14 @@ func (ix *Index) Namespace(ns string) (path []string, imports []string) {
 	}
 	sort.Strings(files)
 
+	uncertain := false
 	seenP, seenI := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
 		info := ix.fileNS[f][ns]
 		if info == nil {
 			continue
 		}
+		uncertain = uncertain || info.Uncertain
 		for _, p := range info.Path {
 			if !seenP[p] {
 				seenP[p] = true
@@ -579,8 +591,22 @@ func (ix *Index) Namespace(ns string) (path []string, imports []string) {
 			}
 		}
 	}
-	ix.nsCache[ns] = nsMerged{path: path, imports: imports}
+	ix.nsCache[ns] = nsMerged{path: path, imports: imports, uncertain: uncertain}
 	return path, imports
+}
+
+// NamespaceUncertain reports whether any file may set the path or imports of ns
+// in a way Namespace cannot list (tcl.NamespaceInfo.Uncertain). It shares
+// Namespace's memo, so a parallel scan needs ns warmed for either.
+func (ix *Index) NamespaceUncertain(ns string) bool {
+	ix.Namespace(ns)
+	return ix.nsCache[ns].uncertain
+}
+
+// NamespaceUncertainIn is NamespaceUncertain for the declarations in file alone.
+func (ix *Index) NamespaceUncertainIn(file, ns string) bool {
+	info := ix.fileNS[file][ns]
+	return info != nil && info.Uncertain
 }
 
 // NamespaceDeclsIn returns the command-search path and import source patterns declared
