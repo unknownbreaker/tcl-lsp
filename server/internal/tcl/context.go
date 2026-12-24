@@ -28,9 +28,10 @@ type ContextRef struct {
 	// InClassNS: the ref's commands run in Class's namespace, not Namespace: it is
 	// in a method, constructor, destructor, itcl::body or class proc body.
 	InClassNS bool
-	// JoinedLocal: the ref is in a proc-like body written inside a multi-word
-	// eval's braced word. Tcl may never create that proc, so a bare $x there names
-	// no local or instance variable that is certain.
+	// JoinedLocal: the ref is in a proc's frame inside a multi-word uplevel's braced
+	// word, which may run in another frame, or in a proc-like body written inside a
+	// multi-word eval's, which Tcl may never create. A bare $x there names no local or
+	// instance variable that is certain.
 	JoinedLocal bool
 }
 

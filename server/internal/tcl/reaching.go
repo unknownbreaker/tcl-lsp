@@ -1,6 +1,9 @@
 package tcl
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // ReachingAt returns the local-variable bindings that may reach the use at byte
 // offset useOff in src, as Definition values (Kind DefLocal/DefGlobalLink, with
@@ -15,8 +18,8 @@ import "strings"
 // Intraprocedural and may-reach. Also supports namespace-level variables (used by RVT
 // templates).
 func ReachingAt(src string, useOff int) (defs []Definition, ok bool) {
-	inner, innerBase, argsWord, argsBase, ns, frame, found, useInEvalWord := enclosingProcOrScope(Parse(src), 0, "::", FrameNamespace, 0, useOff, false)
-	if useInEvalWord {
+	inner, innerBase, argsWord, argsBase, ns, frame, found, useInJoinedWord := enclosingProcOrScope(Parse(src), 0, "::", FrameNamespace, 0, useOff, false)
+	if useInJoinedWord {
 		return nil, true // part of a script no analysis reads (#140)
 	}
 	if !found {
@@ -70,13 +73,13 @@ func (a *analyzer) skippedAboveUse() []Definition {
 // returns the scope's namespace and frame kind (FrameProc, FrameNamespace or
 // FrameOpaque).
 //
-// The braced words of an eval the analysis does not read (joinsWords) are part of
-// its joined script, so they are never a scope, and neither is any body in them, a
-// proc's included (#140, #151). inEvalWord says cmds are inside one. When the use is
-// too, found and useInEvalWord are both true and there is no scope to analyze.
-func enclosingProcOrScope(cmds []Command, base int, ns string, frame FrameKind, scope, useOff int, inEvalWord bool) (inner string, innerBase int, argsWord Word, argsBase int, scopeNS string, frameKind FrameKind, found, useInEvalWord bool) {
+// The braced words of a multi-word eval or uplevel (joinsWords) are part of its
+// joined script, so they are never a scope, and neither is any body in them, a
+// proc's included (#140, #151). inJoinedWord says cmds are inside one. When the use is
+// too, found and useInJoinedWord are both true and there is no scope to analyze.
+func enclosingProcOrScope(cmds []Command, base int, ns string, frame FrameKind, scope, useOff int, inJoinedWord bool) (inner string, innerBase int, argsWord Word, argsBase int, scopeNS string, frameKind FrameKind, found, useInJoinedWord bool) {
 	for _, c := range cmds {
-		cmdJoined := inEvalWord || joinsWords(c, frame)
+		cmdJoined := inJoinedWord || joinsWords(c.Words)
 		for _, b := range childBodies(c, base, ns, frame, scope, "") {
 			if useOff < b.Base || useOff >= b.Base+len(b.Inner) {
 				continue
@@ -497,12 +500,61 @@ func unreadEval(c Command, frame FrameKind) bool {
 	return false
 }
 
-// joinsWords reports whether c is an eval whose braced words are part of a script
-// the analysis does not read (unreadEval), so none of them is a body of its own:
-// reaching never takes one as a scope, and the index defines nothing in one (#140,
-// #151).
-func joinsWords(c Command, frame FrameKind) bool {
-	return isCmd(c.Words, "eval") && unreadEval(c, frame)
+// joinsWords reports whether w is an eval or uplevel of more than one script word,
+// which Tcl joins into one script, as concat does. The analysis does not read that
+// script, so no braced word of it is a body of its own: reaching never takes one as a
+// scope, and the index defines nothing certain in one (#140, #150, #151). In which
+// frame an uplevel runs it makes no difference.
+//
+// An uplevel's first word is its level when it is one Tcl reads as a level
+// (isLevel). A level known only at run time (`uplevel $l {script}`) counts as one,
+// and an expansion as no word (`uplevel {*}$args {script}`), so one script after
+// either is still read as a body.
+func joinsWords(w []Word) bool {
+	if isCmd(w, "eval") {
+		return len(w) > 2
+	}
+	if !isCmd(w, "uplevel") {
+		return false
+	}
+	var args []Word
+	for i := 1; i < len(w); i++ {
+		if expands(w, i) {
+			i++ // the prefix and the word it expands
+			continue
+		}
+		args = append(args, w[i])
+	}
+	return len(args) > 2 || len(args) == 2 && !isLevel(args[0])
+}
+
+// isLevel reports whether w, uplevel's first word with a script after it, is or may
+// be its level: a non-negative integer, or `#` and one. A word known only at run time may
+// be one unless it starts as none can (`foo$l`). Any other literal is a script word,
+// or an error, and then nothing runs (tclsh 8.6 and 9.0, which differ on `2nd`). Tcl
+// trims the space around an integer, but reads ` #0` as a script.
+func isLevel(w Word) bool {
+	v, ok := decodedLiteral(w)
+	if !ok {
+		b, known := leadingByte(w)
+		return !known || strings.IndexByte("#+-0123456789"+tclSpace, b) >= 0
+	}
+	if w.Kind == WordBraced {
+		v = strings.ReplaceAll(v, "\\\n", " ")
+	}
+	v = strings.Trim(strings.TrimPrefix(v, "#"), tclSpace)
+	negative := strings.HasPrefix(v, "-")
+	if negative || strings.HasPrefix(v, "+") {
+		v = v[1:]
+	}
+	radix := 0 // as the prefix says
+	if digits, ok := strings.CutPrefix(strings.ToLower(v), "0d"); ok {
+		v, radix = digits, 10
+	} else if strings.Trim(v, "0123456789") == "" {
+		radix = 10 // `08` is 8 in 9.0
+	}
+	n, err := strconv.ParseUint(v, radix, 64)
+	return err == nil && (!negative || n == 0)
 }
 
 // tclSpace is the space Tcl trims around an integer: ASCII only, unlike
@@ -557,12 +609,11 @@ func upLevelMayBeHere(w Word, frame FrameKind) bool {
 	return strings.HasPrefix(v, "0") && !strings.ContainsAny(v, "123456789")
 }
 
-// distrustEval distrusts the code after an eval the analysis does not read
-// or uplevel the analysis does not read (unreadEval), whose bindings are unknown
-// (#132, #139). In a proc, a use in a braced word of a multi-word eval or uplevel
-// is part of the joined script, so no analysis visits it and it stays silent too.
-// An eval's word is silent at every level: enclosingProcOrScope never takes it as
-// a scope (#140).
+// distrustEval distrusts the code after an eval or uplevel the analysis does not
+// read (unreadEval), whose bindings are unknown
+// (#132, #139). It silences a use in a braced word of a multi-word one too, unless
+// that is the word walkers descend, which enclosingProcOrScope finds no scope (#140,
+// #150).
 func (a *analyzer) distrustEval(c Command, base int) {
 	a.distrust(base+c.Words[len(c.Words)-1].End, flowDistrusted)
 }
@@ -760,9 +811,19 @@ func (a *analyzer) collectBindings(cmds []Command, base int, into *reachSet, eve
 		if !every && !bodiesRunHere(c) {
 			continue
 		}
-		for _, b := range a.sameScopeBodies(c, base) {
-			a.collectScript(b.Inner, b.Base, into, every)
-		}
+		a.collectBodies(c, base, into, every)
+	}
+}
+
+// collectBodies unions the bindings of c's same-scope bodies into `into`. A
+// multi-word uplevel's word may be argument text, so what it binds is left out, but
+// an eval in it still distrusts the code after it.
+func (a *analyzer) collectBodies(c Command, base int, into *reachSet, every bool) {
+	if joinsWords(c.Words) {
+		into = &reachSet{}
+	}
+	for _, b := range a.sameScopeBodies(c, base) {
+		a.collectScript(b.Inner, b.Base, into, every)
 	}
 }
 
@@ -833,9 +894,7 @@ func (a *analyzer) visitBodyHoldingUse(c Command, base int, in reachSet) {
 // recordSkipped records the bindings in the same-scope bodies of a command the
 // analyzer passes over without descending.
 func (a *analyzer) recordSkipped(c Command, base int) {
-	for _, b := range a.sameScopeBodies(c, base) {
-		a.collectScript(b.Inner, b.Base, &a.skipped, true)
-	}
+	a.collectBodies(c, base, &a.skipped, true)
 }
 
 // command applies one command: thread the set through its substitutions, recording

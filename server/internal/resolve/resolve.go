@@ -51,8 +51,8 @@ func (r *Resolver) localAt(file, src string, offset int) (name string, scope int
 		// A QUALIFIED $var in a proc body ($::gvar, $app::x) is never a
 		// proc-local in TCL -- it names the namespace variable directly -- so it
 		// must fall through to workspace resolution, not be claimed as a local.
-		// One in a proc written inside a multi-word eval's braced word names nothing
-		// certain (ref.JoinedLocal).
+		// One that a multi-word eval or uplevel may run in another frame, or never,
+		// names nothing certain (ref.JoinedLocal).
 		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc && !ref.JoinedLocal &&
 			offset >= ref.Ref.Start && offset < ref.Ref.End &&
 			!strings.Contains(ref.Ref.Name, "::") {
@@ -190,7 +190,7 @@ func (r *Resolver) classMethods(classFQ, name string) []index.Location {
 // methodOwner returns the class that defines the method name seen from classFQ:
 // classFQ itself or the first base, depth-first, that declares it. It returns ""
 // when no class in the chain does. sure is false when the owner is not certain: it
-// is reached through an inherit in a multi-word eval's braced word, or the method
+// is reached through an inherit in a multi-word eval's or uplevel's braced word, or the method
 // may be defined in one (index.Location.Joined). A visited set guards against
 // inheritance cycles. It only reads the class table, so a parallel scan may call it.
 func (r *Resolver) methodOwner(classFQ, name string) (owner string, sure bool) {
@@ -367,7 +367,7 @@ func (r *Resolver) Definition(file, src string, offset int) []index.Location {
 // first: a bare command call inside a class method body resolves to a method on
 // the current class (or its bases), ahead of the global command path. Definition
 // and CommandRefKind share it so a call's color agrees with its jump. A candidate
-// that a multi-word eval's braced word may define answers nothing.
+// that a multi-word eval's or uplevel's braced word may define answers nothing.
 func (r *Resolver) refDefinition(ref *tcl.ContextRef, file string) []index.Location {
 	if owner, ambiguous := r.intraClassOwner(ref); ambiguous {
 		return nil
@@ -490,7 +490,7 @@ const itclParserNS = "::itcl::parser"
 // (research/08, miss 1; tclsh 8.6 and 9.0 agree). file is the calling document: in
 // a template, a page-local namespace takes only that page's path and imports.
 //
-// A multi-word eval's braced word may add to the path or imports of ns, or replace
+// A multi-word eval's or uplevel's braced word may add to the path or imports of ns, or replace
 // its path. sure is then false when the first command defined is not the same
 // whether or not the word runs. What the word may add is tried ahead of the rest,
 // since a plain import after it fails when the name is taken (tclsh 8.6 and 9.0).
@@ -555,7 +555,7 @@ func (r *Resolver) namespaceDecls(ns, file string) (path, imports []string) {
 	return r.ix.Namespace(ns)
 }
 
-// namespaceMaybe is namespaceDecls for what a multi-word eval's braced word may set
+// namespaceMaybe is namespaceDecls for what a multi-word eval's or uplevel's braced word may set
 // (index.NamespaceMaybe).
 func (r *Resolver) namespaceMaybe(ns, file string) (path, imports []string, pathUnsure bool) {
 	if pageLocalNS(file, ns) {
@@ -649,7 +649,7 @@ func (r *Resolver) localReferences(file, src, name string, scope int) []index.Lo
 		}
 	}
 	for _, ref := range source.Refs(file, src) {
-		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc &&
+		if ref.Ref.Kind == tcl.RefVariable && ref.Frame == tcl.FrameProc && !ref.JoinedLocal &&
 			ref.Ref.Name == name && ref.Scope == scope {
 			add(ref.Ref.Start, ref.Ref.End)
 		}

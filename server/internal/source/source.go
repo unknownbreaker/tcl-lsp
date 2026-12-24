@@ -110,7 +110,7 @@ func Defs(path, content string) []tcl.Definition {
 	return translateDefs(doc, tcl.FileDefs(doc.Script))
 }
 
-// DefsJoined is Defs with the definitions in a multi-word eval's braced word kept
+// DefsJoined is Defs with the definitions in a multi-word eval's or uplevel's braced word kept
 // (tcl.Definition.Joined), for callers that ask which body holds an offset.
 func DefsJoined(path, content string) []tcl.Definition {
 	content = sourceLineEnds(content)

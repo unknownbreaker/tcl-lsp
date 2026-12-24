@@ -1,6 +1,9 @@
 package tcl
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // This file is the single traversal that every per-file analysis shares. The
 // four File* entry points (FileDefs, FileRefs, FileNamespaces, FileClasses) used
@@ -20,7 +23,7 @@ type FileIndex struct {
 	Namespaces map[string]*NamespaceInfo
 	Classes    map[string][]string
 	// Joined and MaybeClasses hold the definitions and inherit edges written in a
-	// multi-word eval's braced word, which Tcl may never run (Definition.Joined).
+	// multi-word eval's or uplevel's braced word, which Tcl may never run (Definition.Joined).
 	// Defs and Classes leave them out.
 	Joined       []Definition
 	MaybeClasses map[string][]string
@@ -39,7 +42,7 @@ type collectors struct {
 	refs    *[]ContextRef             // contextual references
 	ns      map[string]*NamespaceInfo // namespace declarations (non-nil to collect)
 	classes map[string][]string       // class inherit edges (non-nil to collect)
-	// maybeClasses takes the inherit edges in a multi-word eval's braced word.
+	// maybeClasses takes the inherit edges in a multi-word eval's or uplevel's braced word.
 	maybeClasses map[string][]string
 	maybe        *[]string // commands a fallback body may define
 	// visit receives every command certain to run as Tcl (visit.go). It is nil
@@ -52,14 +55,26 @@ type collectors struct {
 	// created collects the tails of the command names commands may create
 	// (createdNames), in every body, run or not.
 	created *[]string
-	// joined says the commands are inside a multi-word eval's braced word
-	// (joinsWords), and joinedScope is the scope that eval sits in.
+	// joined says the commands are inside a multi-word eval's or uplevel's braced word
+	// (joinsWords). joinedScope is the scope an eval's word runs in, or noScope in an
+	// uplevel's, which may run in another frame.
 	joined      bool
 	joinedScope int
+	// nsUnsure says the commands may run in either of two namespaces: they are in
+	// the words of an eval or uplevel that spell a proc of another namespace
+	// (spelledProc), so only an absolute name has a certain meaning, and a proc's $x.
+	nsUnsure bool
+	// joinedIn lists, by offset, the namespaces each joined word was read in so far
+	// (firstJoinedIn). A word's first reading, for its calls, always comes first. It is
+	// made at the outermost joined command, and only when declarations are collected.
+	joinedIn map[int][]string
 	// ends serves the whole walk, so script ends found while parsing a body are
 	// not found again for its references (scriptends.go). nil remembers nothing.
 	ends *scriptEnds
 }
+
+// noScope is no proc's scope (a scope is an offset in the source).
+const noScope = -1
 
 // walkFile walks the whole of src with the collectors in c, giving the walk one
 // memo of script ends (scriptends.go). It is the entry point of every File*.
@@ -116,6 +131,10 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			refs = refs[:0]
 			commandRefs(cmd, base, c.ends, &refs)
 			for _, r := range refs {
+				local := r.Kind == RefVariable && frame == FrameProc && !strings.Contains(r.Name, "::")
+				if c.nsUnsure && !local && !strings.HasPrefix(r.Name, "::") {
+					continue
+				}
 				*c.refs = append(*c.refs, ContextRef{Ref: r, Namespace: ns, Frame: frame, Scope: scope, Class: class, Wrapped: wrapped, InClassNS: inClassNS,
 					JoinedLocal: c.joined && frame == FrameProc && scope != c.joinedScope})
 			}
@@ -156,24 +175,52 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			}
 		}
 
-		// An eval the analysis does not read joins its words into one script, so a
+		// A multi-word eval or uplevel joins its words into one script, so a
 		// command in one of its braced words may be argument text (`eval list {proc h
 		// {} {}}` runs `list proc h {} {}`) or may run (`eval {set y 1;} {proc h {}
 		// {}}`). Nothing in the word is certain (#151): no local is kept, and the other
 		// definitions, inherit edges and namespace declarations are recorded apart
 		// from the certain ones, so that a lookup reaching one stops there and answers
 		// nothing instead of going on to another command, class or variable.
-		joinedFrom := -1
-		if joinsWords(cmd, frame) {
-			if !c.joined {
-				bc.joined, bc.joinedScope = true, scope
+		joinedFrom, joins := -1, joinsWords(w)
+		// The words run in the namespace around the command, a class's in its members,
+		// or in that of a proc they spell. spelledIn lists what the latter may be.
+		aroundNS := ns
+		inClass := inClassNS && class != ""
+		if inClass {
+			aroundNS = class
+		}
+		var spelledIn []string
+		if joins {
+			if c.joinedIn == nil && c.declares() {
+				c.joinedIn = map[int][]string{}
+				bc.joinedIn = c.joinedIn
 			}
+			if isCmd(w, "uplevel") {
+				bc.joinedScope = noScope
+			} else if !c.joined {
+				bc.joinedScope = scope
+			}
+			bc.joined = true
 			bc.classes = c.maybeClasses
 			if c.defs != nil {
 				joinedFrom = len(*c.defs)
 			}
+			if name, _, _, ok := spelledProc(w); ok {
+				if strings.Contains(name.Text, "::") {
+					spelledIn = []string{procBodyNS(name.Text, ns)}
+					bc.nsUnsure = c.nsUnsure || spelledIn[0] != aroundNS
+				} else if inClass {
+					spelledIn = classNamespaces(class)
+				}
+			}
+		} else if namesAbsoluteScope(w) {
+			bc.nsUnsure = false
 		}
 		for _, b := range bodies {
+			if joins && !c.firstJoinedIn(b.Base, aroundNS, inClass) {
+				continue
+			}
 			// A body keeping the frame inherits wrapped. So does an unqualified proc
 			// defined in a wrapper's body in a class-namespace frame: Tcl creates it
 			// wherever the wrapper runs it, so its body's namespace is not known
@@ -198,13 +245,86 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 				bc.visit.Leave()
 			}
 		}
+		// The words may run as the spelled proc's body too, in its namespace.
+		// In a class member that differs from the reading above, which cannot name what
+		// a wrapper's body there declares, even when the namespace is the same.
+		if c.declares() {
+			for _, in := range spelledIn {
+				for _, b := range bodies {
+					if c.firstJoinedIn(b.Base, in, false) {
+						walkAll(parseWith(b.Inner, c.ends), b.Base, in, FrameProc, b.Base, "", false, false, bc.declarationsOnly())
+					}
+				}
+			}
+		}
 		if joinedFrom >= 0 {
 			*c.defs = append((*c.defs)[:joinedFrom], markJoined((*c.defs)[joinedFrom:])...)
 		}
 	}
 }
 
-// markJoined returns the definitions of a multi-word eval's braced word marked
+// declares reports whether c collects declarations: definitions, inherit edges,
+// namespace declarations or the commands a fallback body may define.
+func (c collectors) declares() bool {
+	return c.defs != nil || c.ns != nil || c.classes != nil || c.maybe != nil
+}
+
+// declarationsOnly returns the collectors for reading a joined word again in another
+// namespace. The first reading collects its calls.
+func (c collectors) declarationsOnly() collectors {
+	return collectors{defs: c.defs, ns: c.ns, classes: c.classes, maybeClasses: c.maybeClasses,
+		maybe: c.maybe, joined: true, joinedIn: c.joinedIn, ends: c.ends}
+}
+
+// namesAbsoluteScope reports whether w is a namespace eval or proc whose name is
+// absolute, so its body's namespace is certain wherever w runs.
+func namesAbsoluteScope(w []Word) bool {
+	if isCmd(w, "namespace") {
+		return len(w) >= 4 && w[1].Text == "eval" && strings.HasPrefix(w[2].Text, "::")
+	}
+	if isCmd(w, "proc") {
+		return len(w) >= 4 && strings.HasPrefix(w[1].Text, "::")
+	}
+	name, _, _, ok := decoratedProcDef(w)
+	return ok && strings.HasPrefix(name.Text, "::")
+}
+
+// classNamespaces returns the namespaces that may be class's: both of a fallback key's
+// (classRefKey), and none when it is unknown (unknownClassKey).
+func classNamespaces(class string) []string {
+	if local, global, ok := FallbackClass(class); ok {
+		return []string{local, global}
+	}
+	if IsUnknownClass(class) {
+		return nil
+	}
+	return []string{class}
+}
+
+// maxJoinedNamespaces bounds the namespaces one joined word is read in, since each
+// spelled proc around it with a relative name of its own doubles them. A definition is
+// missed only when that many combine: four such procs deep.
+const maxJoinedNamespaces = 8
+
+// firstJoinedIn notes that the joined word at offset base is read in ns, as a class
+// member's when inClass is set, and reports whether to read it: always when no declarations are collected (joinedIn is nil),
+// else when that is new and within maxJoinedNamespaces.
+func (c collectors) firstJoinedIn(base int, ns string, inClass bool) bool {
+	if c.joinedIn == nil {
+		return true
+	}
+	if inClass {
+		ns = "class " + ns // no namespace is spelled so
+	}
+	seen := c.joinedIn[base]
+	if len(seen) >= maxJoinedNamespaces || slices.Contains(seen, ns) {
+		return false
+	}
+	c.joinedIn[base] = append(seen, ns)
+	return true
+}
+
+// markJoined returns the definitions of a multi-word eval's or uplevel's braced word marked
 // Joined, without its locals.
 func markJoined(defs []Definition) []Definition {
 	var kept []Definition

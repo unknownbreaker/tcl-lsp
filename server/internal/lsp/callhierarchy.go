@@ -143,7 +143,7 @@ func (s *Server) incomingCalls(p CallHierarchyIncomingCallsParams) []CallHierarc
 		var key string
 		if d, found := enclosingDef(source.DefsJoined(l.File, csrc), l.NameStart); found {
 			if d.Joined {
-				continue // a proc a multi-word eval may never define: its caller is not certain
+				continue // a proc a multi-word eval or uplevel may never define: its caller is not certain
 			}
 			from = callItem(l.File, d.Name, d.Kind, d.NameStart, d.NameEnd, lines)
 			key = l.File + "#" + strconv.Itoa(d.NameStart)

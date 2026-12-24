@@ -41,8 +41,9 @@ type Definition struct {
 	// a class key (classRefKey, unknownClassKey; index.CanonicalClass resolves
 	// it), or "" when not inside a class body.
 	Class string
-	// Joined: the definition is written in a multi-word eval's braced word, which
-	// may be argument text, so Tcl may never make it (#151).
+	// Joined: the definition is written in a multi-word eval's or uplevel's braced word, which
+	// may be argument text, or spelled by such a command's words (`uplevel 0 proc g {a}
+	// {b}`), so Tcl may never make it (#150, #151).
 	Joined bool
 }
 
@@ -106,8 +107,9 @@ func emitDefs(c Command, base int, ns string, frame FrameKind, scope int, class 
 			})
 		}
 	}
-	// A proc defined through a decorator macro (`CACHE_PROC proc name args body`).
-	if nameWord, _, _, ok := decoratedProcDef(w); ok {
+	// A proc defined through a decorator macro (`CACHE_PROC proc name args body`), or
+	// one that a multi-word eval or uplevel may define.
+	if nameWord, _, _, ok := spelledProc(w); ok {
 		if name, ok := nestedDefName(nameWord.Text, ns, frame, class, wrapped, inClassNS); ok {
 			*out = append(*out, Definition{
 				Kind:      DefProc,
@@ -119,6 +121,7 @@ func emitDefs(c Command, base int, ns string, frame FrameKind, scope int, class 
 				FullEnd:   cmdEnd,
 				Scope:     scope,
 				Class:     class,
+				Joined:    joinsWords(w),
 			})
 		}
 	}
@@ -834,7 +837,7 @@ func fallbackNestedNames(c Command, frame FrameKind, class string, wrapped, inCl
 	var name string
 	if (isCmd(w, "proc") || isItclClassCmd(w)) && len(w) >= 2 && isPlainName(w[1]) {
 		name = w[1].Text
-	} else if nw, _, _, ok := decoratedProcDef(w); ok {
+	} else if nw, _, _, ok := spelledProc(w); ok {
 		name = nw.Text
 	}
 	if name == "" || strings.Contains(name, "::") {
