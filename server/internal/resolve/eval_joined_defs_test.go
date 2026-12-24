@@ -132,6 +132,7 @@ func TestMultiWordEvalWordHidesLaterClassesAndPaths(t *testing.T) {
 		{"forced import over an earlier one", one("proc ::a::n {} {}\nproc ::b::n {} {}\nnamespace eval app {\n namespace import ::b::n\n eval {set y 1;} {namespace import -force ::a::n}\n proc c {} {@@n}\n}\n"), "", nil},
 		{"import, another file declares the namespace", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nnamespace eval app {eval x {namespace import ::lib::n}\n@@n }\n"}, {"z.tcl", "namespace eval app {namespace export q}\n"}}, "", nil},
 		{"the same page's import", [][2]string{g, {"l.tcl", "proc ::lib::n {} {}\n"}, {"q.rvt", "<? eval x {namespace import ::lib::n}\n@@n ?>"}}, "", nil},
+		{"wrapper in a method, global import unsure", [][2]string{{"a.tcl", "proc ::a::n {} {}\nproc ::b::n {} {}\neval {set y 1;} {namespace import ::a::n}\ncatch {namespace import ::b::n}\nnamespace eval K {namespace path ::b}\nitcl::class K {method go {} {after 0 {@@n}}}\n"}}, "", nil},
 		{"wrapper in a method, global path unsure", [][2]string{{"a.tcl", "proc ::P::n {} {}\nnamespace path ::P\neval {set y 1;} {namespace path {}}\nnamespace eval K {namespace path ::P}\nitcl::class K {method go {} {after 0 {@@n}}}\n"}}, "", nil},
 		{"unrelated method in the word", one("itcl::class D {\n inherit B\n eval list {method k {} {}}\n method go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
 		{"itcl::body outside the word", one("eval {set y 1;} {itcl::class K {method n {} {}; method q {}}}\nitcl::body K::q {} {@@n}\n"), "", nil},
