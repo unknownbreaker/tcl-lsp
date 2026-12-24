@@ -147,23 +147,29 @@ func (r *Resolver) localDefinition(file, src, name string, scope int, element bo
 	return []index.Location{{File: file, Name: name, Kind: tcl.DefLocal, NameStart: firstStart, NameEnd: firstEnd}}
 }
 
-// certain returns locs without the Joined ones, which Tcl may never define.
+// isJoined reports whether Tcl may never make the definition l.
+func isJoined(l index.Location) bool { return l.Joined }
+
+// certain returns locs, the sites of one command or member, or nil when any is
+// Joined: Tcl may run that one or not, so which site a use reaches is not certain
+// (`proc h {} {...}; eval {set y 1;} {proc h {} {...}}` calls the second h; tclsh
+// 8.6 and 9.0).
 func certain(locs []index.Location) []index.Location {
-	if !slices.ContainsFunc(locs, func(l index.Location) bool { return l.Joined }) {
-		return locs
+	if slices.ContainsFunc(locs, isJoined) {
+		return nil
 	}
-	var kept []index.Location
-	for _, l := range locs {
-		if !l.Joined {
-			kept = append(kept, l)
-		}
-	}
-	return kept
+	return locs
+}
+
+// withoutJoined returns locs without the Joined ones, for a list of a symbol's
+// declarations rather than the one a use reaches.
+func withoutJoined(locs []index.Location) []index.Location {
+	return slices.DeleteFunc(slices.Clone(locs), isJoined)
 }
 
 // methodInClass looks up method name in the class identified by classFQ,
 // walking the inheritance chain depth-first (first match wins). Returns the
-// method's certain definition sites, or nil if there are none.
+// method's definition sites, or nil if there are none or they are not certain.
 func (r *Resolver) methodInClass(classFQ, name string) []index.Location {
 	owner, sure := r.methodOwner(classFQ, name)
 	if !sure {
@@ -172,8 +178,8 @@ func (r *Resolver) methodInClass(classFQ, name string) []index.Location {
 	return r.classMethods(owner, name)
 }
 
-// classMethods returns the certain definition sites of method name declared in
-// classFQ itself (no inheritance walk), or nil.
+// classMethods returns the definition sites of method name declared in classFQ
+// itself (no inheritance walk), or nil when there are none or one is not certain.
 func (r *Resolver) classMethods(classFQ, name string) []index.Location {
 	if ci := r.ix.Class(classFQ); ci != nil {
 		return certain(ci.Methods[name])
@@ -184,8 +190,8 @@ func (r *Resolver) classMethods(classFQ, name string) []index.Location {
 // methodOwner returns the class that defines the method name seen from classFQ:
 // classFQ itself or the first base, depth-first, that declares it. It returns ""
 // when no class in the chain does. sure is false when the owner is not certain: it
-// is reached through an inherit in a multi-word eval's braced word, or declares the
-// method only in one (index.Location.Joined). A visited set guards against
+// is reached through an inherit in a multi-word eval's braced word, or the method
+// may be defined in one (index.Location.Joined). A visited set guards against
 // inheritance cycles. It only reads the class table, so a parallel scan may call it.
 func (r *Resolver) methodOwner(classFQ, name string) (owner string, sure bool) {
 	return r.methodOwnerSeen(classFQ, name, map[string]bool{})
@@ -202,7 +208,7 @@ func (r *Resolver) methodOwnerSeen(classFQ, name string, seen map[string]bool) (
 		return "", true
 	}
 	if locs := ci.Methods[name]; len(locs) > 0 {
-		return classFQ, len(certain(locs)) > 0
+		return classFQ, certain(locs) != nil
 	}
 	// Walk bases depth-first; first match wins.
 	for _, base := range ci.Inherit {
@@ -251,8 +257,8 @@ func (r *Resolver) intraClassOwner(ref *tcl.ContextRef) (owner string, ambiguous
 
 // ivarInClass looks up instance variable name in the class identified by
 // classFQ, walking the inheritance chain depth-first (first match wins).
-// Returns the ivar's certain declaration sites, or nil if there are none or the
-// match is not certain (as for methodOwner). A visited set guards against
+// Returns the ivar's declaration sites, or nil if there are none or the match is
+// not certain (as for methodOwner). A visited set guards against
 // inheritance cycles.
 func (r *Resolver) ivarInClass(classFQ, name string) []index.Location {
 	locs, _ := r.ivarInClassSeen(classFQ, name, map[string]bool{})
@@ -360,7 +366,7 @@ func (r *Resolver) Definition(file, src string, offset int) []index.Location {
 // first: a bare command call inside a class method body resolves to a method on
 // the current class (or its bases), ahead of the global command path. Definition
 // and CommandRefKind share it so a call's color agrees with its jump. A candidate
-// that only a multi-word eval's braced word defines answers nothing.
+// that a multi-word eval's braced word may define answers nothing.
 func (r *Resolver) refDefinition(ref *tcl.ContextRef, file string) []index.Location {
 	if owner, ambiguous := r.intraClassOwner(ref); ambiguous {
 		return nil
@@ -485,7 +491,8 @@ const itclParserNS = "::itcl::parser"
 //
 // A multi-word eval's braced word may add to the path or imports of ns, or replace
 // its path. The candidates then include what it may add, and sure is false when the
-// first one defined is not the one found without the eval's changes.
+// first one defined is not the first of those that hold whether or not the word
+// runs, which leave out the path when the word may replace it.
 func (r *Resolver) commandCandidates(name, ns, file string) (cands []string, sure bool) {
 	if strings.HasPrefix(name, "::") {
 		return []string{name}, true
@@ -496,9 +503,12 @@ func (r *Resolver) commandCandidates(name, ns, file string) (cands []string, sur
 	if len(maybeImports) == 0 && !pathUnsure {
 		return cands, true
 	}
-	without := candidatesIn(name, ns, nil, imports)
+	held := cands
+	if pathUnsure {
+		held = candidatesIn(name, ns, nil, imports)
+	}
 	cands = candidatesIn(name, ns, slices.Concat(path, maybePath), slices.Concat(imports, maybeImports))
-	return cands, r.firstDefined(cands, file) == r.firstDefined(without, file)
+	return cands, r.firstDefined(cands, file) == r.firstDefined(held, file)
 }
 
 // candidatesIn is commandCandidates for a relative name, given the path and imports
@@ -720,8 +730,9 @@ type refScan struct {
 
 // warmNamespaces populates the index's namespace cache for every namespace
 // referenced by work, single-threaded. Command resolution only ever queries
-// index.Namespace(r.commandNamespace(ref)), plus "::" for a wrapper's body in a
-// method (commandRefCandidates), so warming that set guarantees the subsequent
+// index.Namespace, and index.NamespaceMaybe from the same cache, for
+// r.commandNamespace(ref), plus "::" for a wrapper's body in a method
+// (commandRefCandidates), so warming that set guarantees the subsequent
 // parallel scan finds every entry already cached (read-only).
 func (r *Resolver) warmNamespaces(work []refScan) {
 	seen := map[string]bool{"::": true}
@@ -886,9 +897,12 @@ func (r *Resolver) targetAt(file, src string, offset int) (symbol, bool) {
 // definitions on its side.
 func (r *Resolver) declarations(target symbol, file string) []index.Location {
 	if target.class != "" {
-		return r.classMethods(target.class, target.name)
+		if ci := r.ix.Class(target.class); ci != nil {
+			return withoutJoined(ci.Methods[target.name])
+		}
+		return nil
 	}
-	return certain(r.lookupSide(target.name, file, target.side))
+	return withoutJoined(r.lookupSide(target.name, file, target.side))
 }
 
 // targetKind returns the target's DEFINITION kind for the protocol layer. It is
@@ -932,7 +946,8 @@ func sideOfDef(k tcl.DefKind) nameSide {
 // lookupSide returns the definition sites of a fully-qualified name on one side of
 // the name table, with lookupScoped's page-local scoping. A command's Joined sites
 // are included, since a lookup that reaches one must stop there; an answer leaves
-// them out (certain). A variable has one candidate name, so its are left out here.
+// them out (certain). A variable's are left out here: it has one candidate name, and
+// each site left does write it.
 func (r *Resolver) lookupSide(name, file string, side nameSide) []index.Location {
 	var kept []index.Location
 	for _, l := range r.lookupScoped(name, file) {

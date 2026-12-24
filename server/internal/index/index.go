@@ -26,8 +26,9 @@ type Location struct {
 	Kind      tcl.DefKind
 	NameStart int
 	NameEnd   int
-	// Joined: Tcl may never make this definition (tcl.Definition.Joined). A lookup
-	// that reaches one stops, but never answers with it.
+	// Joined: Tcl may never make this definition (tcl.Definition.Joined). It is never
+	// an answer, and a command or member lookup that finds one under a name answers
+	// nothing: another site or the next candidate may be wrong.
 	Joined bool
 }
 
@@ -311,10 +312,10 @@ func (ix *Index) rebuildInherit(fq string) {
 	}
 }
 
-// mergeEdges merges the edges every file asserts for the class fq. Files are visited in sorted order (deterministic across
-// removals); within a file, edges keep declaration order; duplicates across
-// files collapse to first occurrence. For the common single-file case this
-// reduces to that file's declaration order.
+// mergeEdges merges the edges every file asserts for the class fq. Files are
+// visited in sorted order (deterministic across removals); within a file, edges
+// keep declaration order; duplicates across files collapse to first occurrence.
+// For the common single-file case this reduces to that file's declaration order.
 func mergeEdges(byFile map[string]map[string][]string, fq string) []string {
 	var files []string
 	for f, m := range byFile {

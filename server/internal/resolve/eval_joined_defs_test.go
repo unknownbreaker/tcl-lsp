@@ -95,7 +95,8 @@ func TestMultiWordEvalWordHidesLaterCandidates(t *testing.T) {
 		{"method of a class in the word", [][2]string{g, {"a.tcl", "eval {set y 1;} {itcl::class K {method a {} {h }; method h {} {}}}\n"}}, "h }", nil},
 		{"method added to a class by eval", [][2]string{g, {"a.tcl", "itcl::class K {\n eval {set y 1;} {method h {} {}}\n method a {} {h }\n}\n"}}, "h }", nil},
 		{"class in a namespace", [][2]string{g, {"a.tcl", "namespace eval ns {\n eval {set y 1;} {itcl::class G {method t {} {}}}\n itcl::body G::run {} {t }\n}\n"}}, "t }", nil},
-		{"defined elsewhere", [][2]string{g, {"a.tcl", "eval list {proc h {} {}}\nh\n"}}, "h\n", []string{"g.tcl"}},
+		{"redefined in the word", [][2]string{g, {"a.tcl", "eval {set y 1;} {proc h {} {}}\nh\n"}}, "h\n", nil},
+		{"variable also set in the word", [][2]string{{"v.tcl", "set ::x 0\n"}, {"a.tcl", "eval {set y 1;} {set ::x 1}\nputs $::x\n"}}, "$::x", []string{"v.tcl"}},
 		{"call inside the word", [][2]string{g, {"a.tcl", "eval list {proc k {} {h }}\n"}}, "h }", []string{"g.tcl"}},
 		{"another page", [][2]string{g, {"q.rvt", "<? eval {set y 1;} {proc h {} {}} ?>"}, {"p.rvt", "<? h ?>"}}, "h ", []string{"g.tcl"}},
 		{"the same page", [][2]string{g, {"p.rvt", "<? eval {set y 1;} {proc h {} {}}\nh ?>"}}, "h ?", nil},
@@ -125,10 +126,12 @@ func TestMultiWordEvalWordHidesLaterClassesAndPaths(t *testing.T) {
 		{"certain base before an added one", one("itcl::class D {\n inherit B\n eval list {inherit A}\n method go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
 		{"unrelated method in the word", one("itcl::class D {\n inherit B\n eval list {method k {} {}}\n method go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
 		{"itcl::body outside the word", one("eval {set y 1;} {itcl::class K {method n {} {}; method q {}}}\nitcl::body K::q {} {@@n}\n"), "", nil},
-		{"body in the word of a declared method", one("itcl::class D {\n method m {}\n method go {} {@@m}\n}\neval {set y 1;} {itcl::body D::m {} {}}\n"), "", []string{"a.tcl"}},
+		{"method body replaced in the word", one("itcl::class D {\n method m {}\n method go {} {@@m}\n}\nitcl::body D::m {} {}\neval {set y 1;} {itcl::body D::m {} {}}\n"), "", nil},
 		{"proc of a base's name", one("namespace eval ns {\n eval {set y 1;} {proc B {} {}}\n itcl::class D {inherit B; method go {} {@@m}}\n}\n"), "", []string{"b.tcl"}},
 		{"proc of the class's name", one("namespace eval ns {\n eval list {proc B {} {}}\n itcl::body B::go {} {@@m}\n}\n"), "", []string{"b.tcl"}},
 		{"path cleared", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nnamespace eval app {\n namespace path ::lib\n eval {set y 1;} {namespace path {}}\n proc c {} {@@n}\n}\n"}}, "", nil},
+		{"path kept beside an unrelated import", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nnamespace eval app {\n namespace path ::lib\n eval list {namespace import ::b::z}\n proc c {} {@@n}\n}\n"}}, "", []string{"a.tcl"}},
+		{"import before a certain path", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nproc ::b::n {} {}\nnamespace eval app {\n namespace path ::lib\n eval list {namespace import ::b::n}\n proc c {} {@@n}\n}\n"}}, "", nil},
 		{"path set, neither has it", [][2]string{g, {"a.tcl", "namespace eval app {\n eval list {namespace path ::lib}\n proc c {} {@@n}\n}\n"}}, "", []string{"g.tcl"}},
 		{"nested eval", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nnamespace eval app {eval x {eval y {namespace path ::lib}}\n@@n }\n"}}, "", nil},
 		{"another file declares the namespace too", [][2]string{g, {"a.tcl", "proc ::lib::n {} {}\nnamespace eval app {eval x {namespace path ::lib}\n@@n }\n"}, {"c.tcl", "namespace eval app {namespace path ::zz}\n"}}, "", nil},
@@ -153,6 +156,17 @@ func TestMultiWordEvalReferencesInTheWord(t *testing.T) {
 		if refs := New(ix).References("a.tcl", c.src, strings.LastIndex(c.src, "$x")+1); len(refs) != c.want {
 			t.Errorf("References in %q = %v, want %d", c.src, refs, c.want)
 		}
+	}
+}
+
+// Find-references from the certain proc still lists its own declaration when a
+// multi-word eval may redefine it.
+func TestMultiWordEvalRedefinitionKeepsDeclaration(t *testing.T) {
+	ix := index.New()
+	src := "proc h {} {}\neval {set y 1;} {proc h {} {}}\n"
+	ix.IndexFile("a.tcl", src)
+	if decls := New(ix).Declarations("a.tcl", src, len("proc ")); len(decls) != 1 || decls[0].NameStart != len("proc ") {
+		t.Errorf("Declarations = %v, want only the certain proc", decls)
 	}
 }
 

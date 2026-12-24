@@ -113,7 +113,9 @@ ones, each rare. "Same on `main@26f8ab2`" means the fixes did not cause it.
   reported as a definition (#151): `eval list {proc h {} {...}}` runs `list proc h {} ...`, so no `h`
   exists. The word may still run (`eval {set y 1;} {proc h {} {}}` does define `h`), and the server
   does not tell the two apart. The index keeps such definitions marked (`tcl.Definition.Joined`), and
-  a lookup that reaches one stops there and answers nothing, since the next candidate may be wrong.
+  a command or member lookup that finds one under a name answers nothing, since another site or the
+  next candidate may be wrong. `$::x` still answers its other `set`s, which do write it. Only the
+  eval's trailing braced word is read, so a definition in an earlier word is not marked.
 - **Multi-word `uplevel` words read as a body.** `uplevel 0 DECO proc g {} {set x 1; puts $x}` in a
   proc, and `uplevel #0 list {set x 1; puts $x}` at page level, answer `set x 1` though uplevel joins
   its words as eval does and x stays 0 (tclsh 8.6 and 9.0); `uplevel #0 DECO proc g {} {...}` defines
