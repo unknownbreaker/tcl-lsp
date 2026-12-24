@@ -609,8 +609,8 @@ func upLevelMayBeHere(w Word, frame FrameKind) bool {
 	return strings.HasPrefix(v, "0") && !strings.ContainsAny(v, "123456789")
 }
 
-// distrustEval distrusts the code after an eval the analysis does not read
-// or uplevel the analysis does not read (unreadEval), whose bindings are unknown
+// distrustEval distrusts the code after an eval or uplevel the analysis does not
+// read (unreadEval), whose bindings are unknown
 // (#132, #139). It silences a use in a braced word of a multi-word one too, unless
 // that is the word walkers descend, which enclosingProcOrScope finds no scope (#140,
 // #150).

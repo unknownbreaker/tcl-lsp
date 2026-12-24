@@ -120,7 +120,8 @@ ones, each rare. "Same on `main@26f8ab2`" means the fixes did not cause it.
 - **Multi-word `uplevel`.** Since v0.15.6 its words follow the same rule, whatever its level (#150):
   no braced word is a scope, and what the word read holds, or what the words spell
   (`uplevel #0 proc g {a} {b}`, and the same after `eval`), is marked `Joined`. A relative call in the
-  words of such a proc of another namespace is silent, since it may run in either one. One script after
+  words of such a proc of another namespace is silent, since it may run in either one, except inside
+  brackets (`puts [uplevel 0 proc ::o::g v {h}]`), where it is read in the namespace around it. One script after
   a level is still read as a body, and so is one after a level or expansion only known at run time
   (`uplevel $l {...}`, `uplevel {*}$args {...}`), though `$l` may be a command name.
 - **Reaching, an `uplevel` with a substituted level.** `uplevel $l {set x 1}; puts $x` answers only

@@ -77,6 +77,11 @@ func TestSpelledProcBodyRunsInEitherNamespace(t *testing.T) {
 			{head + " import after the body, for the proc's namespace", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {eval} {namespace import ::o::h}\nnamespace eval m {\n @@h\n}\n"}}, "", nil},
 			{head + " relative variable", [][2]string{{"a.tcl", "namespace eval a {variable x}\nnamespace eval m::a {variable x}\nproc p {} {" + head + " proc ::m::g v {puts $@@a::x}}\n"}}, "", nil},
 			{head + " inherit for the proc's namespace", [][2]string{g, {"a.tcl", "itcl::class ::m::D {method k {} {@@h}}\n" + head + " proc ::m::g v {itcl::class D {inherit ::B}}\n"}}, "", nil},
+			{head + " proc for a class's namespace around it", [][2]string{g, {"a.tcl", "namespace eval o {\n itcl::class C {method m {} {" + head + " proc ::o::g v {proc h {} {}}}}\n}\nnamespace eval o {\n @@h\n}\n"}}, "", nil},
+			{head + " bare variable in a relative namespace", [][2]string{{"a.tcl", "namespace eval a {variable x}\nnamespace eval m::a {variable x}\n" + head + " proc ::m::g v {namespace eval a {puts $@@x}}\n"}}, "", nil},
+			{head + " call in an absolute namespace", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {eval; namespace eval ::o {@@h}}\n"}}, "", []string{"a.tcl"}},
+			{head + " call in an absolute proc", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {proc ::o::k {} {@@h}}\n"}}, "", []string{"a.tcl"}},
+			{head + " call in an absolute decorated proc", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {DECO proc ::o::k {} {@@h}}\n"}}, "", []string{"a.tcl"}},
 			{head + " in a method", [][2]string{g, {"a.tcl", "itcl::class C {\n method h {} {}\n method m {} {" + head + " proc ::g {} {set y 1; @@h}}\n}\n"}}, "", nil},
 		})
 	}
@@ -100,6 +105,29 @@ func TestMultiWordUplevelReferencesOutsideTheWord(t *testing.T) {
 		}
 		if hl := r.FileHighlights("a.tcl", src, len("proc p {")); len(hl) != 2 {
 			t.Errorf("FileHighlights of p's x in %q = %v, want 2", src, hl)
+		}
+	}
+}
+
+// Every shape indexes, asked about or not, wherever its command is written: bracketed
+// scripts are walked apart from the file.
+func TestJoinedWordsIndexInEveryPosition(t *testing.T) {
+	for _, cmd := range []string{
+		"eval list {a b}", "eval exec $a {b}", "eval interp create {b}", "eval proc g {a} {b}", "eval proc ::m::g {a} {proc h {} {}}",
+		"uplevel 1 list {a b}", "uplevel #0 proc ::m::g {a} {b} {c}", "uplevel 0 {set y 1;} {eval DECO proc a::g v {proc h {} {}}}",
+	} {
+		for _, wrap := range []string{"%", "set r [%]\n", "return [%]", "puts \"[%]\"", "if {[%]} {}", "proc p {} {set r [list [%]]}",
+			"namespace eval n {set r [%]}", "itcl::class C {method m {} {set r [%]}}", "eval list {set r [%]}", "uplevel 0 proc ::o::g v {set r [%]}"} {
+			src := strings.Replace(wrap, "%", cmd, 1)
+			for file, text := range map[string]string{"a.tcl": src, "p.rvt": "<? " + src + " ?>"} {
+				ix := index.New()
+				ix.IndexFile(file, text)
+				ix.IndexFileChecked(file, text)
+				r := New(ix)
+				for at := range len(text) {
+					r.Definition(file, text, at)
+				}
+			}
 		}
 	}
 }
