@@ -70,13 +70,13 @@ func (a *analyzer) skippedAboveUse() []Definition {
 // returns the scope's namespace and frame kind (FrameProc, FrameNamespace or
 // FrameOpaque).
 //
-// The braced words of an eval the analysis does not read (joinsWords) are part of
-// its joined script, so they are never a scope, and neither is any body in them, a
+// The braced words of a multi-word eval or uplevel (joinsWords) are part of its
+// joined script, so they are never a scope, and neither is any body in them, a
 // proc's included (#140, #151). inEvalWord says cmds are inside one. When the use is
 // too, found and useInEvalWord are both true and there is no scope to analyze.
 func enclosingProcOrScope(cmds []Command, base int, ns string, frame FrameKind, scope, useOff int, inEvalWord bool) (inner string, innerBase int, argsWord Word, argsBase int, scopeNS string, frameKind FrameKind, found, useInEvalWord bool) {
 	for _, c := range cmds {
-		cmdJoined := inEvalWord || joinsWords(c, frame)
+		cmdJoined := inEvalWord || joinsWords(c.Words)
 		for _, b := range childBodies(c, base, ns, frame, scope, "") {
 			if useOff < b.Base || useOff >= b.Base+len(b.Inner) {
 				continue
@@ -497,12 +497,60 @@ func unreadEval(c Command, frame FrameKind) bool {
 	return false
 }
 
-// joinsWords reports whether c is an eval whose braced words are part of a script
-// the analysis does not read (unreadEval), so none of them is a body of its own:
-// reaching never takes one as a scope, and the index defines nothing in one (#140,
-// #151).
-func joinsWords(c Command, frame FrameKind) bool {
-	return isCmd(c.Words, "eval") && unreadEval(c, frame)
+// joinsWords reports whether w is an eval or uplevel of more than one script word,
+// which Tcl joins into one script, as concat does. The analysis does not read that
+// script, so no braced word of it is a body of its own: reaching never takes one as a
+// scope, and the index defines nothing certain in one (#140, #150, #151). In which
+// frame an uplevel runs it makes no difference.
+//
+// An uplevel's first word is its level when it is one Tcl reads as a level
+// (isLevel). A level known only at run time (`uplevel $l {script}`) counts as one,
+// and an expansion as no word (`uplevel {*}$args {script}`), so one script after
+// either is still read as a body.
+func joinsWords(w []Word) bool {
+	if isCmd(w, "eval") {
+		return len(w) > 2
+	}
+	if !isCmd(w, "uplevel") {
+		return false
+	}
+	var args []Word
+	for i := 1; i < len(w); i++ {
+		if expands(w, i) {
+			i++ // the prefix and the word it expands
+			continue
+		}
+		args = append(args, w[i])
+	}
+	return len(args) > 2 || len(args) == 2 && !isLevel(args[0])
+}
+
+// isLevel reports whether w, uplevel's first word with a script after it, is or may
+// be its level: an integer, `#` and an integer, or a value known only at run time.
+// Any other literal is part of the script, or an error (`#x`, `1.5`), and then
+// nothing runs (tclsh 8.6 and 9.0). Tcl trims the space around an integer, but reads
+// ` #0` as a script.
+func isLevel(w Word) bool {
+	v, ok := decodedLiteral(w)
+	if !ok {
+		return true
+	}
+	if w.Kind == WordBraced {
+		v = strings.ReplaceAll(v, "\\\n", " ")
+	}
+	v = strings.Trim(strings.TrimPrefix(v, "#"), tclSpace)
+	if v != "" && (v[0] == '+' || v[0] == '-') {
+		v = v[1:]
+	}
+	if v == "" || v[0] < '0' || v[0] > '9' {
+		return false
+	}
+	for i := range len(v) {
+		if !isNameByte(v[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // tclSpace is the space Tcl trims around an integer: ASCII only, unlike
@@ -559,10 +607,8 @@ func upLevelMayBeHere(w Word, frame FrameKind) bool {
 
 // distrustEval distrusts the code after an eval the analysis does not read
 // or uplevel the analysis does not read (unreadEval), whose bindings are unknown
-// (#132, #139). In a proc, a use in a braced word of a multi-word eval or uplevel
-// is part of the joined script, so no analysis visits it and it stays silent too.
-// An eval's word is silent at every level: enclosingProcOrScope never takes it as
-// a scope (#140).
+// (#132, #139). A use in a braced word of a multi-word one never gets here:
+// enclosingProcOrScope finds it no scope (#140, #150).
 func (a *analyzer) distrustEval(c Command, base int) {
 	a.distrust(base+c.Words[len(c.Words)-1].End, flowDistrusted)
 }
@@ -603,9 +649,10 @@ func declaresMember(c Command) bool {
 
 // sameScopeBodies returns the child bodies of c that are not a new scope. Bodies
 // that start one (proc, decorated proc, namespace eval, itcl::class, itcl::body, OO
-// members) do not run here, so their bindings cannot reach.
+// members) do not run here, so their bindings cannot reach. Neither do the words of
+// a multi-word uplevel, which are no bodies (joinsWords).
 func (a *analyzer) sameScopeBodies(c Command, base int) []bodyScope {
-	if declaresMember(c) {
+	if declaresMember(c) || joinsWords(c.Words) {
 		return nil
 	}
 	var bodies []bodyScope

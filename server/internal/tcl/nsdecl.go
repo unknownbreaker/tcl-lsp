@@ -9,7 +9,7 @@ type NamespaceInfo struct {
 	Path    []string
 	Exports []string
 	Imports []string
-	// MaybePath and MaybeImports are what a multi-word eval's braced word would set,
+	// MaybePath and MaybeImports are what a multi-word eval's or uplevel's braced word would set,
 	// which may never run (#151). PathUnsure says such a word has a `namespace path`,
 	// which would replace Path, perhaps with nothing.
 	MaybePath    []string
@@ -27,7 +27,7 @@ func FileNamespaces(src string) map[string]*NamespaceInfo {
 }
 
 // recordNSDecl records in m what c declares for ns. joined says c is in a multi-word
-// eval's braced word, so its path and imports go to the Maybe fields.
+// eval's or uplevel's braced word, so its path and imports go to the Maybe fields.
 func recordNSDecl(c Command, ns string, joined bool, m map[string]*NamespaceInfo) {
 	w := c.Words
 	if !isCmd(w, "namespace") || len(w) < 3 || w[1].Kind != WordBare {

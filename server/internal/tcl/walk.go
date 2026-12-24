@@ -20,7 +20,7 @@ type FileIndex struct {
 	Namespaces map[string]*NamespaceInfo
 	Classes    map[string][]string
 	// Joined and MaybeClasses hold the definitions and inherit edges written in a
-	// multi-word eval's braced word, which Tcl may never run (Definition.Joined).
+	// multi-word eval's or uplevel's braced word, which Tcl may never run (Definition.Joined).
 	// Defs and Classes leave them out.
 	Joined       []Definition
 	MaybeClasses map[string][]string
@@ -39,7 +39,7 @@ type collectors struct {
 	refs    *[]ContextRef             // contextual references
 	ns      map[string]*NamespaceInfo // namespace declarations (non-nil to collect)
 	classes map[string][]string       // class inherit edges (non-nil to collect)
-	// maybeClasses takes the inherit edges in a multi-word eval's braced word.
+	// maybeClasses takes the inherit edges in a multi-word eval's or uplevel's braced word.
 	maybeClasses map[string][]string
 	maybe        *[]string // commands a fallback body may define
 	// visit receives every command certain to run as Tcl (visit.go). It is nil
@@ -52,8 +52,8 @@ type collectors struct {
 	// created collects the tails of the command names commands may create
 	// (createdNames), in every body, run or not.
 	created *[]string
-	// joined says the commands are inside a multi-word eval's braced word
-	// (joinsWords), and joinedScope is the scope that eval sits in.
+	// joined says the commands are inside a multi-word eval's or uplevel's braced word
+	// (joinsWords), and joinedScope is the scope that command sits in.
 	joined      bool
 	joinedScope int
 	// ends serves the whole walk, so script ends found while parsing a body are
@@ -156,7 +156,7 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			}
 		}
 
-		// An eval the analysis does not read joins its words into one script, so a
+		// A multi-word eval or uplevel joins its words into one script, so a
 		// command in one of its braced words may be argument text (`eval list {proc h
 		// {} {}}` runs `list proc h {} {}`) or may run (`eval {set y 1;} {proc h {}
 		// {}}`). Nothing in the word is certain (#151): no local is kept, and the other
@@ -164,7 +164,7 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 		// from the certain ones, so that a lookup reaching one stops there and answers
 		// nothing instead of going on to another command, class or variable.
 		joinedFrom := -1
-		if joinsWords(cmd, frame) {
+		if joinsWords(w) {
 			if !c.joined {
 				bc.joined, bc.joinedScope = true, scope
 			}
@@ -204,7 +204,7 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 	}
 }
 
-// markJoined returns the definitions of a multi-word eval's braced word marked
+// markJoined returns the definitions of a multi-word eval's or uplevel's braced word marked
 // Joined, without its locals.
 func markJoined(defs []Definition) []Definition {
 	var kept []Definition

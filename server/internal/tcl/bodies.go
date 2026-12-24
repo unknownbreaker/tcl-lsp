@@ -326,13 +326,23 @@ func procBodyNS(name, ns string) string {
 // word before `proc`. Words *after* BODY (e.g. `-ttl 60`, `-log debug`) are macro
 // flags and are ignored, so the body need not be the command's last word. The
 // head must not be `proc` (handled directly by the proc cases) nor a list/data
-// builtin (so `lappend x proc foo {} {}` is not misread), nor `eval`: a multi-word
-// eval joins its words into one script, so `eval DECO proc g {} {body}` runs
-// `DECO proc g {} <body's text>` and its braced word is never g's body (#140). This
-// covers single, argument-taking, and stacked decorators, a qualified NAME, and
+// builtin (so `lappend x proc foo {} {}` is not misread), nor an eval or uplevel
+// that joins its words (joinsWords): `eval DECO proc g {} {body}` runs
+// `DECO proc g {} <body's text>`, so its braced word is never g's body (#140, #150),
+// though it may define g (spelledProc). This covers single, argument-taking, and stacked decorators, a qualified NAME, and
 // trailing flags.
 func decoratedProcDef(w []Word) (name, args, body Word, ok bool) {
-	if len(w) < 5 || w[0].Kind != WordBare || listOrDataHeads[w[0].Text] || isCmd(w, "eval") {
+	if joinsWords(w) {
+		return
+	}
+	return spelledProc(w)
+}
+
+// spelledProc is decoratedProcDef with an eval's or uplevel's words let through. The
+// script they join may define NAME (`uplevel #0 proc g {a} {b}` does; tclsh 8.6 and
+// 9.0), so a lookup of NAME must not go on to another command.
+func spelledProc(w []Word) (name, args, body Word, ok bool) {
+	if len(w) < 5 || w[0].Kind != WordBare || listOrDataHeads[w[0].Text] {
 		return // need at least DECORATOR proc NAME ARGS BODY, head a decorator word
 	}
 	// Scan for `proc NAME ARGS BODY` starting after the first (decorator) word.

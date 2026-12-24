@@ -372,7 +372,7 @@ differs from this section, this section is right, and the plan lists the departu
    there,** as definitions and as uses: a bare name could be anything, and a relative `a::b` resolves from a
    namespace the server cannot know (tclsh errors on the shape). `uplevel` (except `uplevel 0 {script}`) and
    multi-word `eval` are not pass-through: `namespace eval ::n { uplevel #0 { set x 1 } }` would otherwise define
-   `::n::x`. Procs (except in a multi-word `eval`'s word, where nothing is certain: #151) and command calls still work, and `proc`, `namespace eval` and `itcl::class` reset the frame as
+   `::n::x`. Procs (except in a multi-word `eval`'s or `uplevel`'s word, where nothing is certain: #150, #151) and command calls still work, and `proc`, `namespace eval` and `itcl::class` reset the frame as
    before. `FrameProc`
    and `FrameClass` are unchanged. `enclosingProcOrScope` accepts the opaque frame, so `set o [::C #auto]; $o m`
    inside a wrapper keeps working. `substRefs` drops variable refs, unless absolute, from a proc or class body

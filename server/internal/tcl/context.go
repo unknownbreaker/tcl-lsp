@@ -29,7 +29,7 @@ type ContextRef struct {
 	// in a method, constructor, destructor, itcl::body or class proc body.
 	InClassNS bool
 	// JoinedLocal: the ref is in a proc-like body written inside a multi-word
-	// eval's braced word. Tcl may never create that proc, so a bare $x there names
+	// eval's or uplevel's braced word. Tcl may never create that proc, so a bare $x there names
 	// no local or instance variable that is certain.
 	JoinedLocal bool
 }

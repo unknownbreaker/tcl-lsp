@@ -39,7 +39,7 @@ type ClassInfo struct {
 	Methods  map[string][]Location // method name -> definition sites (inline + itcl::body)
 	Ivars    map[string][]Location // ivar name -> declaration sites
 	Inherit  []string              // fully-qualified base class names (deduplicated)
-	// MaybeInherit lists the bases a multi-word eval's braced word would add
+	// MaybeInherit lists the bases a multi-word eval's or uplevel's braced word would add
 	// (tcl.FileIndex.MaybeClasses).
 	MaybeInherit []string
 }
@@ -614,7 +614,7 @@ func (ix *Index) Namespace(ns string) (path []string, imports []string) {
 	return m.path, m.imports
 }
 
-// NamespaceMaybe returns what the multi-word evals of any file may set for ns: the
+// NamespaceMaybe returns what the multi-word evals and uplevels of any file may set for ns: the
 // path entries and imports they would add, and whether they may replace the path
 // (tcl.NamespaceInfo.PathUnsure). It shares Namespace's memo, so warming ns for one
 // before a parallel scan warms it for both.
