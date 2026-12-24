@@ -69,6 +69,14 @@ func TestSpelledProcBodyRunsInEitherNamespace(t *testing.T) {
 			{head + " proc after the body", [][2]string{g, {"a.tcl", "namespace eval ns {\n " + head + " proc m {a} {b} {; proc h {} {}}\n @@h\n}\n"}}, "", nil},
 			{head + " path after the body", [][2]string{g, {"a.tcl", o + "namespace eval ns {\n " + head + " proc m {a} {b} {; namespace path ::o}\n @@h\n}\n"}}, "", nil},
 			{head + " proc before flags", [][2]string{g, {"a.tcl", "namespace eval ns {\n " + head + " proc m {a} {; proc h {} {}} -ttl 60\n @@h\n}\n"}}, "", nil},
+			{head + " proc nested in joined words", [][2]string{g, {"a.tcl", "namespace eval n {\n eval {set z 1;} {" + head + " proc ::m::g v {proc h {} {}}}\n}\nnamespace eval m {\n @@h\n}\n"}}, "", nil},
+			{head + " import nested in joined words", [][2]string{g, {"a.tcl", o + "uplevel 0 {set z 1;} {" + head + " proc ::m::g v {namespace import ::o::h}}\nnamespace eval m {\n @@h\n}\n"}}, "", nil},
+			{head + " path nested in joined words", [][2]string{g, {"a.tcl", o + "uplevel 0 {set z 1;} {" + head + " proc ::m::g v {namespace path ::o}}\nnamespace eval m {\n @@h\n}\n"}}, "", nil},
+			{head + " proc nested in a spelled proc", [][2]string{g, {"a.tcl", "namespace eval n {\n " + head + " proc ::m::g v {" + head + " proc ::k::j v {proc h {} {}}}\n}\nnamespace eval k {\n @@h\n}\n"}}, "", nil},
+			{head + " relative proc nested in a spelled proc", [][2]string{g, {"a.tcl", head + " proc ::m::g v {" + head + " proc k::j v {proc h {} {}}}\nnamespace eval m::k {\n @@h\n}\n"}}, "", nil},
+			{head + " import after the body, for the proc's namespace", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {eval} {namespace import ::o::h}\nnamespace eval m {\n @@h\n}\n"}}, "", nil},
+			{head + " relative variable", [][2]string{{"a.tcl", "namespace eval a {variable x}\nnamespace eval m::a {variable x}\nproc p {} {" + head + " proc ::m::g v {puts $@@a::x}}\n"}}, "", nil},
+			{head + " inherit for the proc's namespace", [][2]string{g, {"a.tcl", "itcl::class ::m::D {method k {} {@@h}}\n" + head + " proc ::m::g v {itcl::class D {inherit ::B}}\n"}}, "", nil},
 			{head + " in a method", [][2]string{g, {"a.tcl", "itcl::class C {\n method h {} {}\n method m {} {" + head + " proc ::g {} {set y 1; @@h}}\n}\n"}}, "", nil},
 		})
 	}

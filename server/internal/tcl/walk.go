@@ -64,6 +64,9 @@ type collectors struct {
 	// the words of an eval or uplevel that spell a proc of another namespace
 	// (spelledProc), so only an absolute name has a certain meaning.
 	nsUnsure bool
+	// joinedIn lists, by offset, the namespaces each joined word was read in so far
+	// (firstJoinedIn). A word's first reading, for its calls, always comes first.
+	joinedIn map[int][]string
 	// ends serves the whole walk, so script ends found while parsing a body are
 	// not found again for its references (scriptends.go). nil remembers nothing.
 	ends *scriptEnds
@@ -76,6 +79,7 @@ const noScope = -1
 // memo of script ends (scriptends.go). It is the entry point of every File*.
 func walkFile(src string, c collectors) {
 	c.ends = &scriptEnds{}
+	c.joinedIn = map[int][]string{}
 	walkAll(parseWith(src, c.ends), 0, "::", FrameNamespace, 0, "", false, false, c)
 }
 
@@ -177,8 +181,9 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 		// definitions, inherit edges and namespace declarations are recorded apart
 		// from the certain ones, so that a lookup reaching one stops there and answers
 		// nothing instead of going on to another command, class or variable.
-		joinedFrom := -1
-		if joinsWords(w) {
+		joinedFrom, joins := -1, joinsWords(w)
+		spelledNS := ns // the namespace of a proc the words spell
+		if joins {
 			if isCmd(w, "uplevel") {
 				bc.joinedScope = noScope
 			} else if !c.joined {
@@ -189,14 +194,15 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			if c.defs != nil {
 				joinedFrom = len(*c.defs)
 			}
-			if name, _, body, ok := spelledProc(w); ok && procBodyNS(name.Text, ns) != ns {
+			if name, _, _, ok := spelledProc(w); ok && procBodyNS(name.Text, ns) != ns {
 				bc.nsUnsure = true
-				if !c.joined { // once, so nested ones do not double the work each time
-					walkSpelledBody(body, base, procBodyNS(name.Text, ns), bc)
-				}
+				spelledNS = procBodyNS(name.Text, ns)
 			}
 		}
 		for _, b := range bodies {
+			if joins && !c.firstJoinedIn(b.Base, b.NS) {
+				continue
+			}
 			// A body keeping the frame inherits wrapped. So does an unqualified proc
 			// defined in a wrapper's body in a class-namespace frame: Tcl creates it
 			// wherever the wrapper runs it, so its body's namespace is not known
@@ -221,22 +227,43 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 				bc.visit.Leave()
 			}
 		}
+		// The words may run as the spelled proc's body too, in its namespace.
+		if only, ok := bc.namesOnly(); ok && spelledNS != ns {
+			for _, b := range bodies {
+				if c.firstJoinedIn(b.Base, spelledNS) {
+					walkAll(parseWith(b.Inner, c.ends), b.Base, spelledNS, FrameProc, b.Base, "", false, false, only)
+				}
+			}
+		}
 		if joinedFrom >= 0 {
 			*c.defs = append((*c.defs)[:joinedFrom], markJoined((*c.defs)[joinedFrom:])...)
 		}
 	}
 }
 
-// walkSpelledBody records what BODY of a spelledProc declares when it runs as the
-// proc's body, in the proc's namespace ns. The walk of the word itself, in the
-// namespace around it, collects everything else.
-func walkSpelledBody(body Word, base int, ns string, c collectors) {
-	only := collectors{defs: c.defs, ns: c.ns, classes: c.classes, maybeClasses: c.maybeClasses, joined: true, ends: c.ends}
-	if only.defs == nil && only.ns == nil && only.classes == nil {
-		return
+// namesOnly returns the collectors for reading a joined word again in another
+// namespace: only what it declares, since the first reading collects the rest. ok is
+// false when nothing is left to collect.
+func (c collectors) namesOnly() (only collectors, ok bool) {
+	only = collectors{defs: c.defs, ns: c.ns, classes: c.classes, maybeClasses: c.maybeClasses,
+		joined: true, joinedIn: c.joinedIn, ends: c.ends}
+	return only, c.defs != nil || c.ns != nil || c.classes != nil
+}
+
+// maxJoinedNamespaces bounds the namespaces one joined word is read in. Each spelled
+// proc around it may add one, and relative names multiply them. Only a definition
+// more than this many spelled procs deep is missed.
+const maxJoinedNamespaces = 8
+
+// firstJoinedIn notes that the joined word at offset base is read in ns, and reports
+// whether that is new and within maxJoinedNamespaces.
+func (c collectors) firstJoinedIn(base int, ns string) bool {
+	seen := c.joinedIn[base]
+	if len(seen) >= maxJoinedNamespaces || slices.Contains(seen, ns) {
+		return false
 	}
-	inner, innerBase := bracedInner(body, base)
-	walkAll(parseWith(inner, c.ends), innerBase, ns, FrameProc, innerBase, "", false, false, only)
+	c.joinedIn[base] = append(seen, ns)
+	return true
 }
 
 // markJoined returns the definitions of a multi-word eval's or uplevel's braced word marked
