@@ -184,12 +184,13 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 		// nothing instead of going on to another command, class or variable.
 		joinedFrom, joins := -1, joinsWords(w)
 		// The words run in the namespace around the command, a class's in its members,
-		// or in that of a proc they spell. An unqualified proc is created around it.
+		// or in that of a proc they spell. spelledIn lists what the latter may be.
 		aroundNS := ns
-		if inClassNS && class != "" {
+		inClass := inClassNS && class != ""
+		if inClass {
 			aroundNS = class
 		}
-		spelledNS := aroundNS
+		var spelledIn []string
 		if joins {
 			if c.joinedIn == nil && c.declares() {
 				c.joinedIn = map[int][]string{}
@@ -205,15 +206,19 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			if c.defs != nil {
 				joinedFrom = len(*c.defs)
 			}
-			if name, _, _, ok := spelledProc(w); ok && strings.Contains(name.Text, "::") {
-				spelledNS = procBodyNS(name.Text, ns)
+			if name, _, _, ok := spelledProc(w); ok {
+				if strings.Contains(name.Text, "::") {
+					spelledIn = []string{procBodyNS(name.Text, ns)}
+					bc.nsUnsure = c.nsUnsure || spelledIn[0] != aroundNS
+				} else if inClass {
+					spelledIn = classNamespaces(class)
+				}
 			}
-			bc.nsUnsure = c.nsUnsure || spelledNS != aroundNS
 		} else if namesAbsoluteScope(w) {
 			bc.nsUnsure = false
 		}
 		for _, b := range bodies {
-			if joins && !c.firstJoinedIn(b.Base, aroundNS) {
+			if joins && !c.firstJoinedIn(b.Base, aroundNS, inClass) {
 				continue
 			}
 			// A body keeping the frame inherits wrapped. So does an unqualified proc
@@ -241,10 +246,14 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 			}
 		}
 		// The words may run as the spelled proc's body too, in its namespace.
-		if spelledNS != aroundNS && c.declares() {
-			for _, b := range bodies {
-				if c.firstJoinedIn(b.Base, spelledNS) {
-					walkAll(parseWith(b.Inner, c.ends), b.Base, spelledNS, FrameProc, b.Base, "", false, false, bc.declarationsOnly())
+		// In a class member that differs from the reading above, which cannot name what
+		// a wrapper's body there declares, even when the namespace is the same.
+		if c.declares() {
+			for _, in := range spelledIn {
+				for _, b := range bodies {
+					if c.firstJoinedIn(b.Base, in, false) {
+						walkAll(parseWith(b.Inner, c.ends), b.Base, in, FrameProc, b.Base, "", false, false, bc.declarationsOnly())
+					}
 				}
 			}
 		}
@@ -254,17 +263,17 @@ func walkAll(cmds []Command, base int, ns string, frame FrameKind, scope int, cl
 	}
 }
 
-// declares reports whether c collects declarations: definitions, inherit edges or
-// namespace declarations.
+// declares reports whether c collects declarations: definitions, inherit edges,
+// namespace declarations or the commands a fallback body may define.
 func (c collectors) declares() bool {
-	return c.defs != nil || c.ns != nil || c.classes != nil
+	return c.defs != nil || c.ns != nil || c.classes != nil || c.maybe != nil
 }
 
 // declarationsOnly returns the collectors for reading a joined word again in another
 // namespace. The first reading collects its calls.
 func (c collectors) declarationsOnly() collectors {
 	return collectors{defs: c.defs, ns: c.ns, classes: c.classes, maybeClasses: c.maybeClasses,
-		joined: true, joinedIn: c.joinedIn, ends: c.ends}
+		maybe: c.maybe, joined: true, joinedIn: c.joinedIn, ends: c.ends}
 }
 
 // namesAbsoluteScope reports whether w is a namespace eval or proc whose name is
@@ -280,17 +289,32 @@ func namesAbsoluteScope(w []Word) bool {
 	return ok && strings.HasPrefix(name.Text, "::")
 }
 
+// classNamespaces returns the namespaces that may be class's: both of a fallback key's
+// (classRefKey), and none when it is unknown (unknownClassKey).
+func classNamespaces(class string) []string {
+	if local, global, ok := FallbackClass(class); ok {
+		return []string{local, global}
+	}
+	if IsUnknownClass(class) {
+		return nil
+	}
+	return []string{class}
+}
+
 // maxJoinedNamespaces bounds the namespaces one joined word is read in, since each
 // spelled proc around it with a relative name of its own doubles them. A definition is
 // missed only when that many combine: four such procs deep.
 const maxJoinedNamespaces = 8
 
-// firstJoinedIn notes that the joined word at offset base is read in ns, and reports
-// whether to read it: always when no declarations are collected (joinedIn is nil),
+// firstJoinedIn notes that the joined word at offset base is read in ns, as a class
+// member's when inClass is set, and reports whether to read it: always when no declarations are collected (joinedIn is nil),
 // else when that is new and within maxJoinedNamespaces.
-func (c collectors) firstJoinedIn(base int, ns string) bool {
+func (c collectors) firstJoinedIn(base int, ns string, inClass bool) bool {
 	if c.joinedIn == nil {
 		return true
+	}
+	if inClass {
+		ns = "class " + ns // no namespace is spelled so
 	}
 	seen := c.joinedIn[base]
 	if len(seen) >= maxJoinedNamespaces || slices.Contains(seen, ns) {

@@ -82,6 +82,15 @@ func TestSpelledProcBodyRunsInEitherNamespace(t *testing.T) {
 			{head + " call in an absolute namespace", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {eval; namespace eval ::o {@@h}}\n"}}, "", []string{"a.tcl"}},
 			{head + " call in an absolute proc", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {proc ::o::k {} {@@h}}\n"}}, "", []string{"a.tcl"}},
 			{head + " call in an absolute decorated proc", [][2]string{g, {"a.tcl", o + head + " proc ::m::g v {DECO proc ::o::k {} {@@h}}\n"}}, "", []string{"a.tcl"}},
+			{head + " proc in a method, for its class by name", [][2]string{g, {"a.tcl", "itcl::class C {\n method m {} {" + head + " proc ::C::g v {proc h {} {}}}\n method n {} {@@h}\n}\n"}}, "", nil},
+			{head + " proc in a method, for its class by relative name", [][2]string{g, {"a.tcl", "itcl::class C {\n method m {} {" + head + " proc C::g v {proc h {} {}}}\n method n {} {@@h}\n}\n"}}, "", nil},
+			{head + " proc in a method, unqualified", [][2]string{g, {"a.tcl", "itcl::class C {\n method m {} {" + head + " proc g v {proc h {} {}}}\n method n {} {@@h}\n}\n"}}, "", nil},
+			{head + " import in a method, for its class", [][2]string{g, {"a.tcl", o + "itcl::class C {\n method m {} {" + head + " proc ::C::g v {namespace import ::o::h}}\n method n {} {@@h}\n}\n"}}, "", nil},
+			{head + " import in a method, unqualified", [][2]string{g, {"a.tcl", o + "itcl::class C {\n method m {} {" + head + " proc g v {namespace import ::o::h}}\n method n {} {@@h}\n}\n"}}, "", nil},
+			{head + " proc nested in a method, for its class", [][2]string{g, {"a.tcl", "itcl::class C {\n method m {} {" + head + " proc ::m::g v {" + head + " proc ::C::j v {proc h {} {}}}}\n method n {} {@@h}\n}\n"}}, "", nil},
+			{head + " proc in an itcl::body", [][2]string{g, {"a.tcl", "namespace eval ns {\n itcl::class K {method m {}; method n {} {@@h}}\n itcl::body K::m {} {" + head + " proc g v {proc h {} {}}}\n}\n"}}, "", nil},
+			{head + " proc in an itcl::body of the global class", [][2]string{g, {"a.tcl", "itcl::class K {method m {}; method n {} {@@h}}\nnamespace eval ns {\n itcl::body K::m {} {" + head + " proc g v {proc h {} {}}}\n}\n"}}, "", nil},
+			{head + " itcl::body of either class in the word", [][2]string{g, {"a.tcl", head + " proc ::o::g v {itcl::body C::m {} {proc h {} {}}}\nnamespace eval o {\n itcl::class C {method n {} {@@h}}\n}\n"}}, "", nil},
 			{head + " in a method", [][2]string{g, {"a.tcl", "itcl::class C {\n method h {} {}\n method m {} {" + head + " proc ::g {} {set y 1; @@h}}\n}\n"}}, "", nil},
 		})
 	}
