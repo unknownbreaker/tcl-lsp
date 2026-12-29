@@ -31,6 +31,16 @@ func TestEachRedefinitionFormSilences(t *testing.T) {
 		"ensemble inscope words": "namespace inscope ::set namespace ensemble create\n",
 		"ensemble quoted body":   "namespace eval ::set \"namespace ensemble create\"\n",
 		"ensemble list body":     "namespace eval ::set [list namespace ensemble create]\n",
+		"eval set::":             "namespace eval set:: {namespace ensemble create}\n",
+		"eval ::set::":           "namespace eval ::set:: {namespace ensemble create}\n",
+		"eval set:::":            "namespace eval set::: {namespace ensemble create}\n",
+		"eval set::::":           "namespace eval set:::: {namespace ensemble create}\n",
+		"eval ::set::::":         "namespace eval ::set:::: {namespace ensemble create}\n",
+		"inscope set::":          "namespace eval set {}\nnamespace inscope set:: {namespace ensemble create}\n",
+		"inscope ::set::":        "namespace eval set {}\nnamespace inscope ::set:: {namespace ensemble create}\n",
+		"inscope set:::":         "namespace eval set {}\nnamespace inscope set::: {namespace ensemble create}\n",
+		"inscope set::::":        "namespace eval set {}\nnamespace inscope set:::: {namespace ensemble create}\n",
+		"inscope ::set::::":      "namespace eval set {}\nnamespace inscope ::set:::: {namespace ensemble create}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, _, code := attackRun(t, map[string]string{"a.tcl": "set x $x\n", "z.tcl": other})
@@ -64,6 +74,9 @@ func TestUnrelatedDefinitionsKeepFindings(t *testing.T) {
 		"set in comment":   "# proc set {} {}\n",
 		"global ensemble":  "namespace ensemble create\n",
 		"dynamic ensemble": "namespace ensemble create -command $c\n",
+		"named ensemble":   "namespace eval ::set {}\nnamespace eval other {namespace ensemble create -command ::set::}\n",
+		"eval set:":        "namespace eval set: {namespace ensemble create}\n",
+		"inscope set:":     "namespace eval set: {}\nnamespace inscope set: {namespace ensemble create}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, _, code := attackRun(t, map[string]string{"a.tcl": "set x $x\n", "z.tcl": other})

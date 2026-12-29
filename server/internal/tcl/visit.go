@@ -464,6 +464,16 @@ func createdNames(w []Word, ns string) []string {
 			out = append(out, NameTail(v))
 		}
 	}
+	// Tcl drops trailing namespace separators when naming an ensemble.
+	// A single colon is part of the name, and explicit command names keep it.
+	addEnsemble := func(name string) {
+		if strings.HasSuffix(name, "::") {
+			name = strings.TrimRight(name, ":")
+		}
+		if tail := NameTail(name); tail != "" {
+			out = append(out, tail)
+		}
+	}
 	for k := 0; k+1 < len(w); k++ {
 		if NameTail(val(w[k])) == "proc" {
 			add(w[k+1])
@@ -478,7 +488,7 @@ func createdNames(w []Word, ns string) []string {
 	case head == "namespace" && len(w) >= 4 && (val(w[1]) == "eval" || val(w[1]) == "inscope"):
 		for _, x := range w[3:] {
 			if strings.Contains(x.Text, "ensemble") {
-				add(w[2])
+				addEnsemble(val(w[2]))
 				break
 			}
 		}
@@ -496,8 +506,8 @@ func createdNames(w []Word, ns string) []string {
 					named = true
 				}
 			}
-			if t := NameTail(ns); !named && t != "" {
-				out = append(out, t)
+			if !named {
+				addEnsemble(ns)
 			}
 		}
 	}
